@@ -39,6 +39,7 @@ interface StoredQuote extends CheckoutQuoteDto {
   cart_id: string;
   cart_version: number;
   location_id: string;
+  payment_preference: "prepaid" | "cod";
   items: Array<{ variant_id: string; quantity: number }>;
   eligible_courier_ids: string[];
   expires_at_ms: number;
@@ -132,6 +133,7 @@ export class CheckoutPaymentService {
         cart_id: params.cart.cart_id,
         cart_version: params.cart.cart_version,
         location_id: params.cart.location_id,
+        payment_preference: params.payment_preference,
         items: structuredClone(params.cart.items),
         eligible_courier_ids: [],
       };
@@ -176,6 +178,7 @@ export class CheckoutPaymentService {
         cart_id: params.cart.cart_id,
         cart_version: params.cart.cart_version,
         location_id: params.cart.location_id,
+        payment_preference: params.payment_preference,
         items: structuredClone(params.cart.items),
         eligible_courier_ids: [],
       };
@@ -218,6 +221,7 @@ export class CheckoutPaymentService {
       cart_id: params.cart.cart_id,
       cart_version: params.cart.cart_version,
       location_id: params.cart.location_id,
+      payment_preference: params.payment_preference,
       items: structuredClone(params.cart.items),
       eligible_courier_ids: prepaidEligible.map((c) => c.provider_service_id),
     };
@@ -241,6 +245,8 @@ export class CheckoutPaymentService {
           | "QUOTE_NOT_SERVICEABLE"
           | "QUOTE_EXPIRED"
           | "CART_VERSION_CONFLICT"
+          | "POLICY_CHANGED_REQUOTE_REQUIRED"
+          | "PAYMENT_MODE_CHANGED_REQUOTE_REQUIRED"
           | "PAYMENT_METHOD_NOT_ALLOWED"
           | "INSUFFICIENT_STOCK";
       } {
@@ -262,6 +268,20 @@ export class CheckoutPaymentService {
     if (quote.cart_version !== params.current_cart_version) {
       return { ok: false, code: "CART_VERSION_CONFLICT" };
     }
+
+    // Revalidate current courier policy version before payment authorization (ADR-0002 / T05)
+    const currentPolicyVersion = this.deps
+      .getLocalCourierPolicies()
+      .reduce((max, p) => Math.max(max, p.version), 1);
+    if (currentPolicyVersion !== quote.policy_version) {
+      return { ok: false, code: "POLICY_CHANGED_REQUOTE_REQUIRED" };
+    }
+
+    // Changed payment mode (prepaid <-> cod) changes fees and requires a fresh quote (V1.3 Sec 06)
+    if (params.payment_method !== quote.payment_preference) {
+      return { ok: false, code: "PAYMENT_MODE_CHANGED_REQUOTE_REQUIRED" };
+    }
+
     if (!quote.allowed_payment_methods.includes(params.payment_method)) {
       return { ok: false, code: "PAYMENT_METHOD_NOT_ALLOWED" };
     }

@@ -220,4 +220,86 @@ describe("Phase 4 Checkout PIN Serviceability, Idempotency & Payment Recovery (T
     }
     expect(service.getExceptions().some((e) => e.type === "LATE_CAPTURE_AFTER_EXPIRY")).toBe(true);
   });
+
+  it("forces requote if payment mode changes or courier policy version changes before payment attempt", async () => {
+    const inventory = new InventoryReservationService();
+    inventory.setStock("v_alm_500", "loc_jaipur_hq", 5);
+
+    const policies: CourierPolicyRule[] = [
+      {
+        provider: "shiprocket",
+        provider_service_id: "sr_delhivery",
+        service_name: "Delhivery Surface",
+        enabled: true,
+        priority: 1,
+        cod_allowed: true,
+        max_weight_g: 5000,
+        max_freight_paise: 15000,
+        excluded_states: [],
+        excluded_pins: [],
+        version: 1,
+      },
+    ];
+
+    const service = new CheckoutPaymentService({
+      pickupPin: "302001",
+      freeShippingThresholdPaise: 99900,
+      flatShippingPaise: 6500,
+      codFeePaise: 4000,
+      quoteTtlMs: 300_000,
+      razorpaySecret: "s",
+      razorpayWebhookSecret: "w",
+      shiprocket: {
+        async fetchQuotes() {
+          return [
+            {
+              provider_service_id: "sr_delhivery",
+              service_name: "Delhivery Surface",
+              freight_paise: 6500,
+              eta_days: 3,
+              cod_supported: true,
+            },
+          ];
+        },
+      },
+      inventory,
+      getLocalCourierPolicies: () => policies,
+    });
+
+    const quote = await service.createQuote({
+      cart: {
+        cart_id: "cart_3",
+        cart_version: 1,
+        location_id: "loc_jaipur_hq",
+        subtotal_paise: 80000,
+        discount_paise: 0,
+        gross_weight_g: 560,
+        items: [{ variant_id: "v_alm_500", quantity: 1 }],
+      },
+      delivery_pin: "302001",
+      delivery_state: "Rajasthan",
+      payment_preference: "prepaid",
+    });
+
+    // Attempting COD on a prepaid quote must require requote (prevents missing COD fee)
+    expect(
+      service.createAttempt({
+        quote_id: quote.quote_id,
+        idempotency_key: "idem_mode_change_1",
+        payment_method: "cod",
+        current_cart_version: 1,
+      }),
+    ).toEqual({ ok: false, code: "PAYMENT_MODE_CHANGED_REQUOTE_REQUIRED" });
+
+    // Admin updates courier policy version -> stale positive quote must not authorize payment
+    policies[0]!.version = 2;
+    expect(
+      service.createAttempt({
+        quote_id: quote.quote_id,
+        idempotency_key: "idem_policy_change_1",
+        payment_method: "prepaid",
+        current_cart_version: 1,
+      }),
+    ).toEqual({ ok: false, code: "POLICY_CHANGED_REQUOTE_REQUIRED" });
+  });
 });
