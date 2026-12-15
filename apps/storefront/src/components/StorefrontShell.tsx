@@ -6,7 +6,6 @@ import {
   Gift,
   Home,
   Minus,
-  Package,
   Plus,
   Search,
   ShoppingBag,
