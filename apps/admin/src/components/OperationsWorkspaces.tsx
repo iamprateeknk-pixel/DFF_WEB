@@ -20,53 +20,110 @@ export function CatalogueWorkspace() {
     );
   };
 
+  const [csvText, setCsvText] = useState(
+    "sku,name,net_g,gross_g,price_paise\nDFF-PISTA-250G,Roasted Pistachios,250,295,44900",
+  );
+  const [csvReport, setCsvReport] = useState<string | null>(null);
+
+  const runDryRun = () => {
+    const lines = csvText
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 2) {
+      setCsvReport("Dry-run failed: CSV requires a header and at least one data row.");
+      return;
+    }
+    const errors: string[] = [];
+    let valid = 0;
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i]!.split(",").map((c) => c.trim());
+      const [sku, , netStr, grossStr, priceStr] = cols;
+      const net = Number(netStr);
+      const gross = Number(grossStr);
+      const price = Number(priceStr);
+      if (!sku) errors.push(`Row ${i + 1}: missing SKU`);
+      else if (gross < net || net <= 0) errors.push(`Row ${i + 1} (${sku}): gross weight must be >= net weight`);
+      else if (!Number.isInteger(price) || price < 0) errors.push(`Row ${i + 1} (${sku}): price must be integer paise`);
+      else valid += 1;
+    }
+    setCsvReport(
+      errors.length === 0
+        ? `Dry-run passed: ${valid} valid SKU row(s) ready for draft import.`
+        : `Dry-run found ${errors.length} error(s): ${errors.join("; ")}`,
+    );
+  };
+
   return (
-    <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-      <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>Catalogue &amp; Inventory (Archive-Safe)</h2>
-      <p style={{ margin: "0 0 16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-        Net weight and gross shipping weight remain distinct. Referenced SKUs are archived rather than deleted (V1.3 Sec 05).
-      </p>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
-        <thead>
-          <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
-            <th style={{ padding: "8px" }}>SKU</th>
-            <th style={{ padding: "8px" }}>Product</th>
-            <th style={{ padding: "8px" }}>Net / Gross</th>
-            <th style={{ padding: "8px" }}>Price (Paise-Backed)</th>
-            <th style={{ padding: "8px" }}>ATP Stock</th>
-            <th style={{ padding: "8px" }}>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {skus.map((s) => (
-            <tr key={s.sku} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
-              <td style={{ padding: "10px 8px" }}><code>{s.sku}</code></td>
-              <td style={{ padding: "10px 8px", fontWeight: 600 }}>{s.name}</td>
-              <td style={{ padding: "10px 8px" }}>{s.netG}g / {s.grossG}g</td>
-              <td style={{ padding: "10px 8px" }}>{formatPaiseToInr(s.pricePaise)}</td>
-              <td style={{ padding: "10px 8px" }}>{s.stock}</td>
-              <td style={{ padding: "10px 8px" }}>
-                <button
-                  type="button"
-                  onClick={() => toggleArchive(s.sku)}
-                  style={{
-                    minHeight: "32px",
-                    padding: "4px 10px",
-                    borderRadius: "6px",
-                    border: "none",
-                    backgroundColor: s.status === "published" ? dffColors.sage : dffColors.mutedText,
-                    color: dffColors.white,
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  {s.status}
-                </button>
-              </td>
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>Catalogue &amp; Inventory (Archive-Safe)</h2>
+        <p style={{ margin: "0 0 16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+          Net weight and gross shipping weight remain distinct. Referenced SKUs are archived rather than deleted (V1.3 Sec 05).
+        </p>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+          <thead>
+            <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
+              <th style={{ padding: "8px" }}>SKU</th>
+              <th style={{ padding: "8px" }}>Product</th>
+              <th style={{ padding: "8px" }}>Net / Gross</th>
+              <th style={{ padding: "8px" }}>Price (Paise-Backed)</th>
+              <th style={{ padding: "8px" }}>ATP Stock</th>
+              <th style={{ padding: "8px" }}>Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {skus.map((s) => (
+              <tr key={s.sku} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                <td style={{ padding: "10px 8px" }}><code>{s.sku}</code></td>
+                <td style={{ padding: "10px 8px", fontWeight: 600 }}>{s.name}</td>
+                <td style={{ padding: "10px 8px" }}>{s.netG}g / {s.grossG}g</td>
+                <td style={{ padding: "10px 8px" }}>{formatPaiseToInr(s.pricePaise)}</td>
+                <td style={{ padding: "10px 8px" }}>{s.stock}</td>
+                <td style={{ padding: "10px 8px" }}>
+                  <button
+                    type="button"
+                    onClick={() => toggleArchive(s.sku)}
+                    style={{
+                      minHeight: "32px",
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      border: "none",
+                      backgroundColor: s.status === "published" ? dffColors.sage : dffColors.mutedText,
+                      color: dffColors.white,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {s.status}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Bulk CSV Dry-Run Validator */}
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Bulk CSV Import Dry-Run Validator</h3>
+        <textarea
+          rows={3}
+          value={csvText}
+          onChange={(e) => setCsvText(e.target.value)}
+          style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontFamily: "monospace", fontSize: "0.8125rem", marginBottom: "10px" }}
+        />
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            onClick={runDryRun}
+            style={{ minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+          >
+            Run Dry-Run Validation
+          </button>
+          {csvReport && <span style={{ fontSize: "0.8125rem", color: dffColors.deepNavy }}>{csvReport}</span>}
+        </div>
+      </div>
     </div>
   );
 }
@@ -208,7 +265,7 @@ export function IntegrationSettingsWorkspace() {
     { name: "Shiprocket", mode: "Sandbox / Local Policy Enforced", maskedKey: "sr_tok_••••••••••••", status: "Healthy" },
     { name: "MSG91 (OTP)", mode: "DLT Template Ready", maskedKey: "msg91_••••••••••••", status: "Healthy" },
     { name: "AiSensy (WhatsApp)", mode: "Approved Templates Only", maskedKey: "ais_••••••••••••", status: "Healthy" },
-    { name: "Logic ERP / Invexa", mode: "Staleness Guard (30m)", maskedKey: "Not connected (Phase 7 pilot)", status: "Standby" },
+    { name: "Logic ERP / Invexa", mode: "Staleness Guard (30m)", maskedKey: "Awaiting ERP sandbox credentials", status: "Standby" },
   ];
 
   return (

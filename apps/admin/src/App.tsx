@@ -1,18 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   BarChart3,
   Boxes,
   CreditCard,
   LayoutTemplate,
+  Search,
   Settings,
   Tag,
   Truck,
   Users,
+  X,
 } from "lucide-react";
 import { dffColors, dffTypography } from "@dff/design-tokens";
 import { CourierPolicyWorkspace } from "./components/CourierPolicyWorkspace";
 import { CouponStudioWorkspace } from "./components/CouponStudioWorkspace";
+import { WarehouseScanWorkspace } from "./components/WarehouseScanWorkspace";
 import {
   CatalogueWorkspace,
   CustomersSupportWorkspace,
@@ -20,6 +23,7 @@ import {
   IntegrationSettingsWorkspace,
   WebsiteStudioWorkspace,
 } from "./components/OperationsWorkspaces";
+import { filterAdminCommands } from "./lib/admin-search";
 
 type WorkspaceId =
   | "dashboard"
@@ -33,7 +37,7 @@ type WorkspaceId =
 
 const NAV_ITEMS: Array<{ id: WorkspaceId; label: string; icon: typeof BarChart3 }> = [
   { id: "dashboard", label: "Dashboard & Exceptions", icon: BarChart3 },
-  { id: "shipping", label: "Fulfillment & Courier Policy", icon: Truck },
+  { id: "shipping", label: "Fulfillment, QC & Couriers", icon: Truck },
   { id: "marketing", label: "Coupon & Campaign Studio", icon: Tag },
   { id: "catalogue", label: "Catalogue & Inventory", icon: Boxes },
   { id: "customers", label: "Customers & Support", icon: Users },
@@ -44,6 +48,23 @@ const NAV_ITEMS: Array<{ id: WorkspaceId; label: string; icon: typeof BarChart3 
 
 export function AdminApp() {
   const [active, setActive] = useState<WorkspaceId>("dashboard");
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((open) => !open);
+      } else if (e.key === "Escape") {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const cmdMatches = filterAdminCommands(cmdQuery);
 
   return (
     <div
@@ -60,10 +81,12 @@ export function AdminApp() {
         style={{
           backgroundColor: dffColors.brandNavy,
           color: dffColors.white,
-          padding: "14px 24px",
+          padding: "12px 24px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          gap: "16px",
+          flexWrap: "wrap",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -72,9 +95,28 @@ export function AdminApp() {
             Internal Admin • Single-Company Staff Realm
           </span>
         </div>
-        <span style={{ fontSize: "0.8125rem", color: dffColors.champagne }}>
-          Phase 1 Interactive Prototype
-        </span>
+        <button
+          type="button"
+          onClick={() => setCmdOpen(true)}
+          aria-label="Open global command search"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "8px",
+            minHeight: "36px",
+            padding: "4px 12px",
+            borderRadius: "6px",
+            border: `1px solid ${dffColors.brandGold}`,
+            backgroundColor: dffColors.deepNavy,
+            color: dffColors.champagne,
+            fontSize: "0.8125rem",
+            cursor: "pointer",
+          }}
+        >
+          <Search size={14} />
+          <span>Search workspaces &amp; SKUs...</span>
+          <kbd style={{ fontSize: "0.75rem", opacity: 0.85 }}>Ctrl+K</kbd>
+        </button>
       </header>
 
       <div style={{ flex: 1, display: "flex", flexWrap: "wrap" }}>
@@ -176,7 +218,12 @@ export function AdminApp() {
             </div>
           )}
 
-          {active === "shipping" && <CourierPolicyWorkspace />}
+          {active === "shipping" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+              <WarehouseScanWorkspace />
+              <CourierPolicyWorkspace />
+            </div>
+          )}
           {active === "marketing" && <CouponStudioWorkspace />}
           {active === "catalogue" && <CatalogueWorkspace />}
           {active === "customers" && <CustomersSupportWorkspace />}
@@ -185,6 +232,94 @@ export function AdminApp() {
           {active === "settings" && <IntegrationSettingsWorkspace />}
         </main>
       </div>
+
+      {/* Global Search Modal (Ctrl+K — V1.3 Section 12) */}
+      {cmdOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Global Admin Search"
+          onClick={() => setCmdOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 60,
+            backgroundColor: "rgba(2, 5, 21, 0.55)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "flex-start",
+            paddingTop: "80px",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: "560px",
+              backgroundColor: dffColors.white,
+              borderRadius: "8px",
+              border: `1px solid ${dffColors.border}`,
+              overflow: "hidden",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "12px 14px", borderBottom: `1px solid ${dffColors.border}` }}>
+              <Search size={16} color={dffColors.mutedText} />
+              <input
+                autoFocus
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                placeholder="Jump to workspace, SKU, courier policy, or credit note..."
+                style={{ flex: 1, border: "none", outline: "none", fontSize: "0.9375rem" }}
+              />
+              <button
+                type="button"
+                onClick={() => setCmdOpen(false)}
+                aria-label="Close search"
+                style={{ border: "none", background: "transparent", cursor: "pointer" }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ maxHeight: "320px", overflowY: "auto", padding: "8px" }}>
+              {cmdMatches.length === 0 ? (
+                <div style={{ padding: "16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                  No matching commands or SKUs.
+                </div>
+              ) : (
+                cmdMatches.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActive(item.workspace);
+                      setCmdOpen(false);
+                      setCmdQuery("");
+                    }}
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      padding: "10px 12px",
+                      borderRadius: "6px",
+                      border: "none",
+                      backgroundColor: "transparent",
+                      textAlign: "left",
+                      cursor: "pointer",
+                      fontSize: "0.875rem",
+                    }}
+                  >
+                    <span style={{ fontWeight: 500 }}>{item.label}</span>
+                    <span style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                      {item.category}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

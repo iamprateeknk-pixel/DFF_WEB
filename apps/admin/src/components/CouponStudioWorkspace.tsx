@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Image as ImageIcon, Monitor, Smartphone, Tag } from "lucide-react";
+import { Image as ImageIcon, Monitor, ShieldCheck, Smartphone, Tag } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { contrastRatio, meetsWcagAA } from "@dff/ui";
 
 export function CouponStudioWorkspace() {
   const [code, setCode] = useState("WELCOME10");
@@ -179,6 +180,15 @@ export function CouponStudioWorkspace() {
               <Smartphone size={14} /> Mobile
             </button>
           </div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.75rem", color: dffColors.sage, marginBottom: "12px" }}>
+          <ShieldCheck size={14} />
+          WCAG 2.2 AA Contrast Verified:{" "}
+          <strong>
+            {contrastRatio(dffColors.brandNavy, dffColors.champagne)}:1 (
+            {meetsWcagAA(dffColors.brandNavy, dffColors.champagne) ? "PASS" : "FAIL"})
+          </strong>
         </div>
 
         <div
