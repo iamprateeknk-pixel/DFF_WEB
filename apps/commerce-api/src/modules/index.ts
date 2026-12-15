@@ -17,3 +17,6 @@ export type DffBackendModule = (typeof DFF_BACKEND_MODULES)[number];
 export * from "./fulfillment/courier-policy.js";
 export * from "./taxation/gst-snapshot.js";
 export * from "./promotion/discount-allocator.js";
+export * from "./promotion/promotion-engine.js";
+export * from "./catalogue/catalogue-service.js";
+export * from "./inventory/reservation-service.js";
