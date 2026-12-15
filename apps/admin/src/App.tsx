@@ -13,6 +13,13 @@ import {
 import { dffColors, dffTypography } from "@dff/design-tokens";
 import { CourierPolicyWorkspace } from "./components/CourierPolicyWorkspace";
 import { CouponStudioWorkspace } from "./components/CouponStudioWorkspace";
+import {
+  CatalogueWorkspace,
+  CustomersSupportWorkspace,
+  FinanceWorkspace,
+  IntegrationSettingsWorkspace,
+  WebsiteStudioWorkspace,
+} from "./components/OperationsWorkspaces";
 
 type WorkspaceId =
   | "dashboard"
@@ -171,25 +178,11 @@ export function AdminApp() {
 
           {active === "shipping" && <CourierPolicyWorkspace />}
           {active === "marketing" && <CouponStudioWorkspace />}
-
-          {active !== "dashboard" && active !== "shipping" && active !== "marketing" && (
-            <div
-              style={{
-                backgroundColor: dffColors.white,
-                border: `1px solid ${dffColors.border}`,
-                borderRadius: "8px",
-                padding: "24px",
-              }}
-            >
-              <h1 style={{ margin: "0 0 8px", fontSize: "1.25rem" }}>
-                {NAV_ITEMS.find((i) => i.id === active)?.label}
-              </h1>
-              <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
-                Workspace scaffold ready. Full CRUD, RBAC enforcement, and Medusa v2 module bindings
-                connect in Phases 2–6 according to the V1.3 implementation plan.
-              </p>
-            </div>
-          )}
+          {active === "catalogue" && <CatalogueWorkspace />}
+          {active === "customers" && <CustomersSupportWorkspace />}
+          {active === "finance" && <FinanceWorkspace />}
+          {active === "studio" && <WebsiteStudioWorkspace />}
+          {active === "settings" && <IntegrationSettingsWorkspace />}
         </main>
       </div>
     </div>
