@@ -1,20 +1,28 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import type { ApiErrorEnvelope, CourierPolicyRule } from "@dff/contracts";
+import type { ApiErrorEnvelope, CourierPolicyRule, ParcelStatus } from "@dff/contracts";
 import { hasPermission, type StaffPrincipal } from "@dff/auth";
 import { CourierPolicyPatchSchema, IndianPinSchema } from "@dff/validation";
 import type { CatalogueService } from "../modules/catalogue/catalogue-service.js";
+import { runCatalogueCsvImport } from "../modules/catalogue/csv-import.js";
 import type { CheckoutPaymentService } from "../modules/checkout/checkout-service.js";
 import type { BrandedTrackingService } from "../modules/fulfillment/tracking-service.js";
+import type { WarehouseFulfillmentService } from "../modules/fulfillment/warehouse-service.js";
 import type { PromotionEngine } from "../modules/promotion/promotion-engine.js";
 import type { CustomerOtpService } from "../modules/crm/otp-service.js";
+import type { CmsBlock, WebsiteStudioService } from "../modules/cms/website-studio-service.js";
+import {
+  verifyShiprocketWebhookToken,
+  type IntegrationHubRegistry,
+} from "../integrations/adapters.js";
 import { SlidingWindowRateLimiter } from "../security/rate-limiter.js";
 
 /**
- * Full Hardened /v1/* HTTP REST Facade (V1.3 Sections 17, 19, 20 & Annex 04)
+ * Complete Hardened /v1/* HTTP REST Facade (V1.3 Sections 17, 19, 20 & Annex 04)
+ * - Strict CORS allowlist (never wildcard on credentialed/private routes)
  * - 256 KB max body size guard (413) & malformed JSON guard (400)
  * - Security headers & strict Cache-Control on private/transactional routes
- * - Owner-scoped carts (prevents IDOR 403), optimistic concurrency (409)
+ * - Owner-scoped carts & orders (prevents IDOR 403), optimistic concurrency (409)
  * - Rate limiting on OTP & coupon guessing (429)
  * - Staff RBAC + MFA checks on /v1/admin/* endpoints (403)
  */
@@ -42,13 +50,29 @@ export interface ServerCartRecord {
   gross_weight_g: number;
 }
 
+export interface ConfirmedOrderRecord {
+  order_id: string;
+  owner_id: string;
+  attempt_id: string;
+  payment_method: "prepaid" | "cod";
+  payment_status: string;
+  amount_paise: number;
+  tracking_token: string;
+  created_at: string;
+}
+
 export interface FacadeDeps {
   catalogue: CatalogueService;
   checkout: CheckoutPaymentService;
   tracking: BrandedTrackingService;
+  warehouse?: WarehouseFulfillmentService;
   promotions?: PromotionEngine;
   otp?: CustomerOtpService;
+  cms?: WebsiteStudioService;
+  integrationHub?: IntegrationHubRegistry;
   courierPolicies?: CourierPolicyRule[];
+  shiprocketWebhookToken?: string;
+  allowedCorsOrigins?: string[];
   isReady?: () => boolean;
   resolveStaffPrincipal?: (req: IncomingMessage) => StaffPrincipal | null;
 }
@@ -64,24 +88,46 @@ class HttpRequestError extends Error {
   }
 }
 
-function sendJson(
-  res: ServerResponse,
-  statusCode: number,
-  body: unknown,
-  cacheControl: string = "private, no-store",
-): void {
-  res.writeHead(statusCode, {
+function buildSecurityHeaders(
+  req: IncomingMessage,
+  allowedOrigins: ReadonlyArray<string>,
+  cacheControl: string,
+): Record<string, string> {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": cacheControl,
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-  });
+  };
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Vary"] = "Origin";
+    headers["Access-Control-Allow-Credentials"] = "true";
+    headers["Access-Control-Allow-Methods"] = "GET,POST,PATCH,DELETE,OPTIONS";
+    headers["Access-Control-Allow-Headers"] =
+      "Content-Type,x-dff-cart-owner,x-dff-staff-token,x-razorpay-signature,x-api-key";
+  }
+  return headers;
+}
+
+function sendJson(
+  req: IncomingMessage,
+  res: ServerResponse,
+  allowedOrigins: ReadonlyArray<string>,
+  statusCode: number,
+  body: unknown,
+  cacheControl: string = "private, no-store",
+): void {
+  res.writeHead(statusCode, buildSecurityHeaders(req, allowedOrigins, cacheControl));
   res.end(JSON.stringify(body));
 }
 
 function sendError(
+  req: IncomingMessage,
   res: ServerResponse,
+  allowedOrigins: ReadonlyArray<string>,
   statusCode: number,
   code: string,
   message: string,
@@ -93,7 +139,7 @@ function sendError(
     request_id: randomUUID(),
     retryable,
   };
-  sendJson(res, statusCode, envelope, "private, no-store");
+  sendJson(req, res, allowedOrigins, statusCode, envelope, "private, no-store");
 }
 
 async function readRawBody(req: IncomingMessage): Promise<string> {
@@ -152,54 +198,111 @@ function recalculateCart(cart: ServerCartRecord, promotions?: PromotionEngine): 
 
 export function createCommerceFacadeServer(deps: FacadeDeps): Server {
   const carts = new Map<string, ServerCartRecord>();
+  const orders = new Map<string, ConfirmedOrderRecord>();
   const otpRateLimiter = new SlidingWindowRateLimiter(5, 60_000);
   const couponRateLimiter = new SlidingWindowRateLimiter(10, 60_000);
+  const allowedOrigins = deps.allowedCorsOrigins ?? [
+    "http://localhost:3000",
+    "http://localhost:5173",
+  ];
+
+  const createOrderFromConfirmedAttempt = (params: {
+    ownerId: string;
+    attemptId: string;
+    paymentMethod: "prepaid" | "cod";
+    paymentStatus: string;
+    amountPaise: number;
+    cityState?: string;
+  }): ConfirmedOrderRecord => {
+    const existing = [...orders.values()].find((o) => o.attempt_id === params.attemptId);
+    if (existing) return existing;
+
+    const orderId = `DFF-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const parcelId = `PCL-${orderId}`;
+    deps.tracking.registerParcel({
+      parcel_id: parcelId,
+      order_id: orderId,
+      carrier_name: "Pending Dispatch (Enabled DFF Policy)",
+      awb_number: "PENDING",
+      recipient_city_state: params.cityState ?? "India",
+    });
+    const trackingToken = deps.tracking.createGuestToken(
+      orderId,
+      Date.now() + 30 * 24 * 60 * 60 * 1000,
+    );
+
+    const record: ConfirmedOrderRecord = {
+      order_id: orderId,
+      owner_id: params.ownerId,
+      attempt_id: params.attemptId,
+      payment_method: params.paymentMethod,
+      payment_status: params.paymentStatus,
+      amount_paise: params.amountPaise,
+      tracking_token: trackingToken,
+      created_at: new Date().toISOString(),
+    };
+    orders.set(orderId, record);
+    return record;
+  };
 
   return createServer(async (req, res) => {
+    const json = (status: number, body: unknown, cache?: string) =>
+      sendJson(req, res, allowedOrigins, status, body, cache);
+    const err = (status: number, code: string, msg: string, retryable: boolean) =>
+      sendError(req, res, allowedOrigins, status, code, msg, retryable);
+
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const method = req.method ?? "GET";
       const path = url.pathname;
       const clientKey = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "local");
 
+      // CORS Preflight
+      if (method === "OPTIONS") {
+        res.writeHead(204, buildSecurityHeaders(req, allowedOrigins, "no-store"));
+        res.end();
+        return;
+      }
+
       // 1. Health & Readiness
       if (method === "GET" && path === "/health") {
-        sendJson(res, 200, { status: "ok" }, "no-store");
+        json(200, { status: "ok" }, "no-store");
         return;
       }
       if (method === "GET" && path === "/ready") {
         const ready = deps.isReady ? deps.isReady() : true;
         if (!ready) {
-          sendError(res, 503, "DEPENDENCY_UNAVAILABLE", "Service is not ready.", true);
+          err(503, "DEPENDENCY_UNAVAILABLE", "Service is not ready.", true);
           return;
         }
-        sendJson(res, 200, { status: "ready" }, "no-store");
+        json(200, { status: "ready" }, "no-store");
         return;
       }
 
       // 2. Public Catalogue & Search (Zero PIN gate — T01)
       if (method === "GET" && path === "/v1/products") {
         const category = url.searchParams.get("category") ?? undefined;
-        sendJson(
-          res,
-          200,
-          { products: deps.catalogue.listPublishedProducts(category) },
-          "public, max-age=60",
-        );
+        json(200, { products: deps.catalogue.listPublishedProducts(category) }, "public, max-age=60");
+        return;
+      }
+      const productSlugMatch = /^\/v1\/products\/([^/]+)$/.exec(path);
+      if (productSlugMatch && method === "GET") {
+        const slug = decodeURIComponent(productSlugMatch[1]!);
+        const found = deps.catalogue.listPublishedProducts().find((p) => p.slug === slug);
+        if (!found) {
+          err(404, "PRODUCT_NOT_FOUND", "Published product not found.", false);
+          return;
+        }
+        json(200, { product: found }, "public, max-age=60");
         return;
       }
       if (method === "GET" && path === "/v1/search") {
         const q = url.searchParams.get("q") ?? "";
-        sendJson(
-          res,
-          200,
-          { query: q, products: deps.catalogue.searchPublished(q) },
-          "public, max-age=30",
-        );
+        json(200, { query: q, products: deps.catalogue.searchPublished(q) }, "public, max-age=30");
         return;
       }
 
-      // 3. Owner-Scoped Carts & Coupons
+      // 3. Owner-Scoped Carts, Eligible Offers & Coupons
       if (method === "POST" && path === "/v1/carts") {
         const ownerId = String(req.headers["x-dff-cart-owner"] ?? randomUUID());
         const cart: ServerCartRecord = {
@@ -214,7 +317,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           gross_weight_g: 0,
         };
         carts.set(cart.id, cart);
-        sendJson(res, 201, { cart }, "private, no-store");
+        json(201, { cart }, "private, no-store");
         return;
       }
 
@@ -223,17 +326,17 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         const cartId = decodeURIComponent(cartMatch[1]!);
         const cart = carts.get(cartId);
         if (!cart) {
-          sendError(res, 404, "CART_NOT_FOUND", "Cart not found.", false);
+          err(404, "CART_NOT_FOUND", "Cart not found.", false);
           return;
         }
         const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
         if (!callerOwner || callerOwner !== cart.owner_id) {
-          sendError(res, 403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
+          err(403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
           return;
         }
 
         if (method === "GET") {
-          sendJson(res, 200, { cart }, "private, no-store");
+          json(200, { cart }, "private, no-store");
           return;
         }
 
@@ -241,18 +344,18 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           const body = await readJsonBody(req);
           const expectedVersion = Number(body.expected_version);
           if (expectedVersion !== cart.version) {
-            sendError(res, 409, "CART_VERSION_CONFLICT", "Cart was modified concurrently.", true);
+            err(409, "CART_VERSION_CONFLICT", "Cart was modified concurrently.", true);
             return;
           }
           const variantId = String(body.variant_id ?? "");
           const qty = Number(body.quantity);
           if (!variantId || !Number.isInteger(qty) || qty < 0) {
-            sendError(res, 422, "VALIDATION_ERROR", "Valid variant_id and integer quantity >= 0 required.", false);
+            err(422, "VALIDATION_ERROR", "Valid variant_id and integer quantity >= 0 required.", false);
             return;
           }
           const found = deps.catalogue.getVariantById(variantId);
           if (!found || found.product.status !== "published" || found.variant.archived) {
-            sendError(res, 404, "VARIANT_NOT_FOUND", "Published variant not found.", false);
+            err(404, "VARIANT_NOT_FOUND", "Published variant not found.", false);
             return;
           }
           cart.lines = cart.lines.filter((l) => l.variant_id !== variantId);
@@ -268,31 +371,49 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           }
           cart.version += 1;
           recalculateCart(cart, deps.promotions);
-          sendJson(res, 200, { cart }, "private, no-store");
+          json(200, { cart }, "private, no-store");
           return;
         }
+      }
+
+      const cartOffersMatch = /^\/v1\/carts\/([^/]+)\/offers$/.exec(path);
+      if (cartOffersMatch && method === "GET") {
+        const cartId = decodeURIComponent(cartOffersMatch[1]!);
+        const cart = carts.get(cartId);
+        if (!cart) {
+          err(404, "CART_NOT_FOUND", "Cart not found.", false);
+          return;
+        }
+        const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
+        if (!callerOwner || callerOwner !== cart.owner_id) {
+          err(403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
+          return;
+        }
+        const offers = deps.promotions ? deps.promotions.listPublicActiveOffers() : [];
+        json(200, { offers }, "private, no-store");
+        return;
       }
 
       const cartCouponMatch = /^\/v1\/carts\/([^/]+)\/coupons$/.exec(path);
       if (cartCouponMatch && method === "POST") {
         const rate = couponRateLimiter.check(`coupon:${clientKey}`);
         if (!rate.allowed) {
-          sendError(res, 429, "RATE_LIMITED", "Too many coupon attempts. Please wait.", true);
+          err(429, "RATE_LIMITED", "Too many coupon attempts. Please wait.", true);
           return;
         }
         const cartId = decodeURIComponent(cartCouponMatch[1]!);
         const cart = carts.get(cartId);
         if (!cart) {
-          sendError(res, 404, "CART_NOT_FOUND", "Cart not found.", false);
+          err(404, "CART_NOT_FOUND", "Cart not found.", false);
           return;
         }
         const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
         if (!callerOwner || callerOwner !== cart.owner_id) {
-          sendError(res, 403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
+          err(403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
           return;
         }
         if (!deps.promotions) {
-          sendError(res, 503, "PROMOTIONS_UNAVAILABLE", "Promotions engine unavailable.", true);
+          err(503, "PROMOTIONS_UNAVAILABLE", "Promotions engine unavailable.", true);
           return;
         }
         const body = await readJsonBody(req);
@@ -306,22 +427,45 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           })),
         });
         if (!evalRes.ok) {
-          sendError(res, 422, evalRes.code, evalRes.message, false);
+          err(422, evalRes.code, evalRes.message, false);
           return;
         }
         cart.coupon_code = evalRes.code;
         cart.version += 1;
         recalculateCart(cart, deps.promotions);
-        sendJson(res, 200, { cart, applied: evalRes }, "private, no-store");
+        json(200, { cart, applied: evalRes }, "private, no-store");
         return;
       }
 
-      // 4. Checkout Quote, Attempt & Payment Verification
+      const cartCouponDeleteMatch = /^\/v1\/carts\/([^/]+)\/coupons\/([^/]+)$/.exec(path);
+      if (cartCouponDeleteMatch && method === "DELETE") {
+        const cartId = decodeURIComponent(cartCouponDeleteMatch[1]!);
+        const code = decodeURIComponent(cartCouponDeleteMatch[2]!).toUpperCase();
+        const cart = carts.get(cartId);
+        if (!cart) {
+          err(404, "CART_NOT_FOUND", "Cart not found.", false);
+          return;
+        }
+        const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
+        if (!callerOwner || callerOwner !== cart.owner_id) {
+          err(403, "FORBIDDEN_CART_ACCESS", "You do not own this cart.", false);
+          return;
+        }
+        if (cart.coupon_code === code) {
+          cart.coupon_code = null;
+          cart.version += 1;
+          recalculateCart(cart, deps.promotions);
+        }
+        json(200, { cart }, "private, no-store");
+        return;
+      }
+
+      // 4. Checkout Quote, Attempt, Payment Verification & Orders
       if (method === "POST" && path === "/v1/checkout/quote") {
         const body = await readJsonBody(req);
         const pinCheck = IndianPinSchema.safeParse(String(body.delivery_pin ?? ""));
         if (!pinCheck.success || !body.cart || typeof body.cart !== "object") {
-          sendError(res, 422, "VALIDATION_ERROR", "Valid cart and 6-digit PIN are required.", false);
+          err(422, "VALIDATION_ERROR", "Valid cart and 6-digit PIN are required.", false);
           return;
         }
         const quote = await deps.checkout.createQuote({
@@ -330,12 +474,13 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           delivery_state: String(body.delivery_state ?? "Rajasthan"),
           payment_preference: body.payment_preference === "cod" ? "cod" : "prepaid",
         });
-        sendJson(res, 200, quote, "private, no-store");
+        json(200, quote, "private, no-store");
         return;
       }
 
       if (method === "POST" && path === "/v1/checkout/attempt") {
         const body = await readJsonBody(req);
+        const ownerId = String(req.headers["x-dff-cart-owner"] ?? "guest");
         const resAttempt = deps.checkout.createAttempt({
           quote_id: String(body.quote_id ?? ""),
           idempotency_key: String(body.idempotency_key ?? ""),
@@ -344,13 +489,72 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         });
         if (!resAttempt.ok) {
           const status = resAttempt.code === "QUOTE_NOT_FOUND" ? 404 : 409;
-          sendError(res, status, resAttempt.code, `Checkout attempt rejected: ${resAttempt.code}`, false);
+          err(status, resAttempt.code, `Checkout attempt rejected: ${resAttempt.code}`, false);
           return;
         }
-        sendJson(res, 201, { attempt: resAttempt.attempt }, "private, no-store");
+
+        let order: ConfirmedOrderRecord | null = null;
+        if (resAttempt.attempt.order_confirmed) {
+          order = createOrderFromConfirmedAttempt({
+            ownerId,
+            attemptId: resAttempt.attempt.attempt_id,
+            paymentMethod: resAttempt.attempt.payment_method,
+            paymentStatus: resAttempt.attempt.payment_status,
+            amountPaise: resAttempt.attempt.amount_paise,
+            cityState: typeof body.city_state === "string" ? body.city_state : undefined,
+          });
+        }
+        json(201, { attempt: resAttempt.attempt, order }, "private, no-store");
         return;
       }
 
+      if (method === "POST" && path === "/v1/payments/verify") {
+        const body = await readJsonBody(req);
+        const ownerId = String(req.headers["x-dff-cart-owner"] ?? "guest");
+        const verifyRes = deps.checkout.verifyPaymentCallback({
+          attempt_id: String(body.attempt_id ?? ""),
+          razorpay_payment_id: String(body.razorpay_payment_id ?? ""),
+          razorpay_signature: String(body.razorpay_signature ?? ""),
+          provider_captured_amount_paise: Number(body.provider_captured_amount_paise ?? 0),
+          provider_currency: String(body.provider_currency ?? "INR"),
+        });
+        if (!verifyRes.ok) {
+          const status = verifyRes.code === "ATTEMPT_NOT_FOUND" ? 404 : 422;
+          err(status, verifyRes.code, `Payment verification failed: ${verifyRes.code}`, false);
+          return;
+        }
+        let order: ConfirmedOrderRecord | null = null;
+        if (verifyRes.status === "confirmed") {
+          order = createOrderFromConfirmedAttempt({
+            ownerId,
+            attemptId: verifyRes.attempt.attempt_id,
+            paymentMethod: verifyRes.attempt.payment_method,
+            paymentStatus: verifyRes.attempt.payment_status,
+            amountPaise: verifyRes.attempt.amount_paise,
+          });
+        }
+        json(200, { status: verifyRes.status, attempt: verifyRes.attempt, order }, "private, no-store");
+        return;
+      }
+
+      const orderMatch = /^\/v1\/orders\/([^/]+)$/.exec(path);
+      if (orderMatch && method === "GET") {
+        const orderId = decodeURIComponent(orderMatch[1]!);
+        const order = orders.get(orderId);
+        if (!order) {
+          err(404, "ORDER_NOT_FOUND", "Order not found.", false);
+          return;
+        }
+        const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
+        if (!callerOwner || callerOwner !== order.owner_id) {
+          err(403, "FORBIDDEN_ORDER_ACCESS", "You do not have access to this order.", false);
+          return;
+        }
+        json(200, { order }, "private, no-store");
+        return;
+      }
+
+      // 5. Webhooks (Razorpay HMAC & Shiprocket Token)
       if (method === "POST" && path === "/v1/webhooks/razorpay") {
         const rawBody = await readRawBody(req);
         const sig = String(req.headers["x-razorpay-signature"] ?? "");
@@ -358,7 +562,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         try {
           parsed = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
         } catch {
-          sendError(res, 400, "INVALID_JSON", "Malformed webhook JSON.", false);
+          err(400, "INVALID_JSON", "Malformed webhook JSON.", false);
           return;
         }
         const whRes = deps.checkout.ingestRazorpayWebhook({
@@ -371,18 +575,41 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           currency: String(parsed.currency ?? "INR"),
         });
         if (!whRes.ok) {
-          sendError(res, 401, whRes.code, "Invalid webhook signature.", false);
+          err(401, whRes.code, "Invalid webhook signature.", false);
           return;
         }
-        sendJson(res, 202, whRes, "private, no-store");
+        json(202, whRes, "private, no-store");
         return;
       }
 
-      // 5. Customer OTP Auth (Rate-Limited)
+      if (method === "POST" && path === "/v1/webhooks/shiprocket") {
+        const providedToken = String(req.headers["x-api-key"] ?? "");
+        const expectedToken = deps.shiprocketWebhookToken ?? "";
+        if (!expectedToken || !verifyShiprocketWebhookToken(providedToken, expectedToken)) {
+          err(401, "INVALID_SHIPROCKET_WEBHOOK_TOKEN", "Unauthorized Shiprocket webhook.", false);
+          return;
+        }
+        const body = await readJsonBody(req);
+        const ingestRes = deps.tracking.ingestEvent({
+          parcel_id: String(body.parcel_id ?? ""),
+          provider_event_key: String(body.provider_event_key ?? ""),
+          status: String(body.status ?? "in_transit") as ParcelStatus,
+          description: String(body.description ?? "Carrier scan update"),
+          occurred_at: String(body.occurred_at ?? new Date().toISOString()),
+        });
+        if (!ingestRes.ok) {
+          err(404, ingestRes.code, "Parcel not found.", false);
+          return;
+        }
+        json(202, ingestRes, "private, no-store");
+        return;
+      }
+
+      // 6. Customer OTP Request & Verify (Rate-Limited)
       if (method === "POST" && path === "/v1/auth/otp/request" && deps.otp) {
         const rate = otpRateLimiter.check(`otp:${clientKey}`);
         if (!rate.allowed) {
-          sendError(res, 429, "RATE_LIMITED", "Too many OTP requests. Try again later.", true);
+          err(429, "RATE_LIMITED", "Too many OTP requests. Try again later.", true);
           return;
         }
         const body = await readJsonBody(req);
@@ -390,12 +617,10 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         const target = String(body.target ?? "");
         const issued = deps.otp.issueChallenge({ channel, target });
         if (!issued.ok) {
-          sendError(res, 429, issued.code, "Please wait before requesting another OTP.", true);
+          err(429, issued.code, "Please wait before requesting another OTP.", true);
           return;
         }
-        // Never leak plaintext OTP in HTTP response
-        sendJson(
-          res,
+        json(
           200,
           { challenge_id: issued.challenge_id, expires_at_ms: issued.expires_at_ms },
           "private, no-store",
@@ -403,40 +628,76 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         return;
       }
 
-      // 6. Scoped Redacted Guest Tracking
+      if (method === "POST" && path === "/v1/auth/otp/verify" && deps.otp) {
+        const body = await readJsonBody(req);
+        const verified = deps.otp.verifyChallenge({
+          challenge_id: String(body.challenge_id ?? ""),
+          otp: String(body.otp ?? ""),
+        });
+        if (!verified.ok) {
+          err(401, verified.code, "OTP verification failed.", false);
+          return;
+        }
+        json(
+          200,
+          {
+            verified: true,
+            channel: verified.channel,
+            customer_session_id: `cust_${randomUUID().slice(0, 12)}`,
+          },
+          "private, no-store",
+        );
+        return;
+      }
+
+      // 7. Scoped Redacted Guest Tracking
       if (method === "GET" && path.startsWith("/v1/tracking/")) {
         const token = decodeURIComponent(path.slice("/v1/tracking/".length));
         const result = deps.tracking.getTrackingByGuestToken(token);
         if (!result.ok) {
-          sendError(res, 404, result.code, "Tracking link is invalid or expired.", false);
+          err(404, result.code, "Tracking link is invalid or expired.", false);
           return;
         }
-        sendJson(res, 200, result.data, "private, no-store");
+        json(200, result.data, "private, no-store");
         return;
       }
 
-      // 7. Staff Admin Courier Policy (RBAC + Optimistic Concurrency)
+      // 8. Staff Admin Endpoints (Deny-by-Default RBAC + MFA)
+      if (method === "GET" && path === "/v1/admin/courier-policies" && deps.courierPolicies) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (
+          !principal ||
+          (!hasPermission(principal, "shipping.manage") &&
+            !hasPermission(principal, "shipping.assign"))
+        ) {
+          err(403, "FORBIDDEN", "Missing shipping permission or MFA.", false);
+          return;
+        }
+        json(200, { policies: deps.courierPolicies }, "private, no-store");
+        return;
+      }
+
       const adminPolicyMatch = /^\/v1\/admin\/courier-policies\/([^/]+)$/.exec(path);
       if (adminPolicyMatch && method === "PATCH" && deps.courierPolicies) {
         const principal = deps.resolveStaffPrincipal?.(req) ?? null;
         if (!principal || !hasPermission(principal, "shipping.manage")) {
-          sendError(res, 403, "FORBIDDEN", "Missing shipping.manage permission or MFA.", false);
+          err(403, "FORBIDDEN", "Missing shipping.manage permission or MFA.", false);
           return;
         }
         const serviceId = decodeURIComponent(adminPolicyMatch[1]!);
         const existing = deps.courierPolicies.find((p) => p.provider_service_id === serviceId);
         if (!existing) {
-          sendError(res, 404, "COURIER_NOT_FOUND", "Courier service not found.", false);
+          err(404, "COURIER_NOT_FOUND", "Courier service not found.", false);
           return;
         }
         const body = await readJsonBody(req);
         const parsed = CourierPolicyPatchSchema.safeParse(body);
         if (!parsed.success) {
-          sendError(res, 422, "VALIDATION_ERROR", "Invalid courier policy update payload.", false);
+          err(422, "VALIDATION_ERROR", "Invalid courier policy update payload.", false);
           return;
         }
         if (parsed.data.expected_version !== existing.version) {
-          sendError(res, 409, "POLICY_VERSION_CONFLICT", "Courier policy was updated concurrently.", true);
+          err(409, "POLICY_VERSION_CONFLICT", "Courier policy was updated concurrently.", true);
           return;
         }
         existing.enabled = parsed.data.enabled;
@@ -449,17 +710,137 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         existing.excluded_states = parsed.data.excluded_states;
         existing.excluded_pins = parsed.data.excluded_pins;
         existing.version += 1;
-        sendJson(res, 200, { policy: existing }, "private, no-store");
+        json(200, { policy: existing }, "private, no-store");
         return;
       }
 
-      sendError(res, 404, "NOT_FOUND", "Route not found.", false);
-    } catch (err) {
-      if (err instanceof HttpRequestError) {
-        sendError(res, err.statusCode, err.code, err.message, err.retryable);
+      const parcelAssignMatch = /^\/v1\/admin\/parcels\/([^/]+)\/assign$/.exec(path);
+      if (parcelAssignMatch && method === "POST" && deps.warehouse && deps.courierPolicies) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal || !hasPermission(principal, "shipping.assign")) {
+          err(403, "FORBIDDEN", "Missing shipping.assign permission.", false);
+          return;
+        }
+        const fulfillmentId = decodeURIComponent(parcelAssignMatch[1]!);
+        const body = await readJsonBody(req);
+        const assigned = deps.warehouse.assignAwb({
+          fulfillment_id: fulfillmentId,
+          courier_service_id: String(body.courier_service_id ?? ""),
+          awb_number: String(body.awb_number ?? `AWB-${randomUUID().slice(0, 8).toUpperCase()}`),
+          policies: deps.courierPolicies,
+        });
+        if (!assigned.ok) {
+          const status = assigned.code === "NOT_FOUND" ? 404 : 422;
+          err(status, assigned.code, `AWB assignment blocked: ${assigned.code}`, false);
+          return;
+        }
+        json(200, { fulfillment: assigned.record }, "private, no-store");
         return;
       }
-      sendError(res, 500, "INTERNAL_ERROR", "An unexpected error occurred.", true);
+
+      if (method === "GET" && path === "/v1/admin/exceptions") {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (
+          !principal ||
+          (!hasPermission(principal, "orders.read") &&
+            !hasPermission(principal, "finance.reconcile"))
+        ) {
+          err(403, "FORBIDDEN", "Missing exception queue access permission.", false);
+          return;
+        }
+        json(200, { exceptions: deps.checkout.getExceptions() }, "private, no-store");
+        return;
+      }
+
+      if (method === "POST" && path === "/v1/admin/catalogue/csv-import") {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal || !hasPermission(principal, "catalogue.write")) {
+          err(403, "FORBIDDEN", "Missing catalogue.write permission.", false);
+          return;
+        }
+        const body = await readJsonBody(req);
+        const summary = runCatalogueCsvImport({
+          csv_text: String(body.csv_text ?? ""),
+          catalogue: deps.catalogue,
+          dry_run: body.dry_run !== false,
+        });
+        json(200, summary, "private, no-store");
+        return;
+      }
+
+      const promoPauseMatch = /^\/v1\/admin\/promotions\/([^/]+)\/pause$/.exec(path);
+      if (promoPauseMatch && method === "POST" && deps.promotions) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal || !hasPermission(principal, "promotions.approve")) {
+          err(403, "FORBIDDEN", "Missing promotions.approve permission.", false);
+          return;
+        }
+        const code = decodeURIComponent(promoPauseMatch[1]!);
+        const paused = deps.promotions.pauseRule(code);
+        if (!paused) {
+          err(404, "PROMOTION_NOT_FOUND", "Promotion code not found.", false);
+          return;
+        }
+        json(200, { code: code.toUpperCase(), status: "paused" }, "private, no-store");
+        return;
+      }
+
+      const cmsDraftMatch = /^\/v1\/admin\/cms\/([^/]+)\/draft$/.exec(path);
+      if (cmsDraftMatch && method === "POST" && deps.cms) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal) {
+          err(403, "FORBIDDEN", "Staff authentication required.", false);
+          return;
+        }
+        const slug = decodeURIComponent(cmsDraftMatch[1]!);
+        const body = await readJsonBody(req);
+        try {
+          const version = deps.cms.createDraft(principal, slug, (body.blocks ?? []) as CmsBlock[]);
+          json(201, { version }, "private, no-store");
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : "CMS_ERROR";
+          err(msg.startsWith("FORBIDDEN") ? 403 : 422, msg, msg, false);
+        }
+        return;
+      }
+
+      const cmsPublishMatch = /^\/v1\/admin\/cms\/([^/]+)\/publish$/.exec(path);
+      if (cmsPublishMatch && method === "POST" && deps.cms) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal) {
+          err(403, "FORBIDDEN", "Staff authentication required.", false);
+          return;
+        }
+        const slug = decodeURIComponent(cmsPublishMatch[1]!);
+        const body = await readJsonBody(req);
+        try {
+          const version = deps.cms.approveAndPublish(principal, slug, String(body.version_id ?? ""));
+          json(200, { version }, "private, no-store");
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : "CMS_ERROR";
+          err(msg.startsWith("FORBIDDEN") ? 403 : 404, msg, msg, false);
+        }
+        return;
+      }
+
+      if (method === "GET" && path === "/v1/admin/integrations/health" && deps.integrationHub) {
+        const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+        if (!principal || !hasPermission(principal, "settings.technical")) {
+          err(403, "FORBIDDEN", "Missing settings.technical permission or MFA.", false);
+          return;
+        }
+        const providers = await deps.integrationHub.getAllHealth();
+        json(200, { providers }, "private, no-store");
+        return;
+      }
+
+      err(404, "NOT_FOUND", "Route not found.", false);
+    } catch (e) {
+      if (e instanceof HttpRequestError) {
+        err(e.statusCode, e.code, e.message, e.retryable);
+        return;
+      }
+      err(500, "INTERNAL_ERROR", "An unexpected error occurred.", true);
     }
   });
 }

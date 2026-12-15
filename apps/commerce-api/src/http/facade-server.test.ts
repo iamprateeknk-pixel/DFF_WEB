@@ -271,4 +271,111 @@ describe("Full /v1/* HTTP REST Facade — Functional & Security Negative Tests",
     expect(trackOk.status).toBe(200);
     expect(trackOk.headers.get("cache-control")).toBe("private, no-store");
   });
+
+  it("supports CORS allowlist, cart offers/coupon removal, end-to-end COD order confirmation, and order ownership protection", async () => {
+    // Allowed CORS preflight
+    const preflightOk = await fetch(`${baseUrl}/v1/products`, {
+      method: "OPTIONS",
+      headers: { Origin: "http://localhost:3000" },
+    });
+    expect(preflightOk.status).toBe(204);
+    expect(preflightOk.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+
+    // Disallowed origin gets no CORS header
+    const preflightEvil = await fetch(`${baseUrl}/v1/products`, {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(preflightEvil.headers.get("access-control-allow-origin")).toBeNull();
+
+    // Re-enable courier policy for quote test (currently at version 2 from previous test)
+    const reEnable = await fetch(`${baseUrl}/v1/admin/courier-policies/sr_delhivery`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-test-staff-role": "manager_mfa" },
+      body: JSON.stringify({ expected_version: 2, enabled: true, priority: 1, cod_allowed: true }),
+    });
+    expect(reEnable.status).toBe(200);
+
+    // Cart offers + apply + remove coupon
+    const cRes = await fetch(`${baseUrl}/v1/carts`, {
+      method: "POST",
+      headers: { "x-dff-cart-owner": "shopper_e2e" },
+    });
+    const { cart } = (await cRes.json()) as { cart: { id: string; version: number } };
+
+    const offersRes = await fetch(`${baseUrl}/v1/carts/${cart.id}/offers`, {
+      headers: { "x-dff-cart-owner": "shopper_e2e" },
+    });
+    expect(offersRes.status).toBe(200);
+
+    await fetch(`${baseUrl}/v1/carts/${cart.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "shopper_e2e" },
+      body: JSON.stringify({ expected_version: 1, variant_id: "v_1", quantity: 1 }),
+    });
+    await fetch(`${baseUrl}/v1/carts/${cart.id}/coupons`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "shopper_e2e" },
+      body: JSON.stringify({ code: "WELCOME10" }),
+    });
+    const delCoupon = await fetch(`${baseUrl}/v1/carts/${cart.id}/coupons/WELCOME10`, {
+      method: "DELETE",
+      headers: { "x-dff-cart-owner": "shopper_e2e" },
+    });
+    expect(delCoupon.status).toBe(200);
+
+    // Quote -> COD Attempt -> Order confirmed + branded tracking token generated
+    const qRes = await fetch(`${baseUrl}/v1/checkout/quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        delivery_pin: "302001",
+        delivery_state: "Rajasthan",
+        payment_preference: "cod",
+        cart: {
+          cart_id: cart.id,
+          cart_version: 4,
+          location_id: "loc_hq",
+          subtotal_paise: 162500,
+          discount_paise: 0,
+          gross_weight_g: 560,
+          items: [{ variant_id: "v_1", quantity: 1 }],
+        },
+      }),
+    });
+    const quote = (await qRes.json()) as { quote_id: string; status: string };
+    expect(quote.status).toBe("serviceable");
+
+    const attRes = await fetch(`${baseUrl}/v1/checkout/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "shopper_e2e" },
+      body: JSON.stringify({
+        quote_id: quote.quote_id,
+        idempotency_key: "idem_cod_e2e_0001",
+        payment_method: "cod",
+        current_cart_version: 4,
+      }),
+    });
+    expect(attRes.status).toBe(201);
+    const attBody = (await attRes.json()) as {
+      order: { order_id: string; tracking_token: string };
+    };
+    expect(attBody.order.order_id).toBeTruthy();
+
+    // Order owner can read order; another user receives 403
+    const ownOrder = await fetch(`${baseUrl}/v1/orders/${attBody.order.order_id}`, {
+      headers: { "x-dff-cart-owner": "shopper_e2e" },
+    });
+    expect(ownOrder.status).toBe(200);
+    const otherOrder = await fetch(`${baseUrl}/v1/orders/${attBody.order.order_id}`, {
+      headers: { "x-dff-cart-owner": "other_user" },
+    });
+    expect(otherOrder.status).toBe(403);
+
+    // Returned guest tracking token works immediately on /v1/tracking/:token
+    const trackOrder = await fetch(
+      `${baseUrl}/v1/tracking/${encodeURIComponent(attBody.order.tracking_token)}`,
+    );
+    expect(trackOrder.status).toBe(200);
+  });
 });
