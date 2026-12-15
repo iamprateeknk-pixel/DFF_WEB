@@ -139,15 +139,26 @@ export function StorefrontShell({
 
           <nav
             aria-label="Storefront navigation"
-            style={{ display: "flex", alignItems: "center", gap: "14px", fontSize: "0.875rem" }}
+            style={{ display: "flex", alignItems: "center", gap: "14px", fontSize: "0.875rem", flexWrap: "wrap" }}
           >
-            <Link href="/track" style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "44px" }}>
-              <Truck size={16} aria-hidden="true" />
-              Track Order
+            <Link href="/gifting" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
+              <Gift size={15} aria-hidden="true" />
+              Gifting
             </Link>
-            <Link href="/checkout" style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "44px" }}>
-              <Package size={16} aria-hidden="true" />
-              Checkout
+            <Link href="/stores" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
+              <Store size={15} aria-hidden="true" />
+              Stores
+            </Link>
+            <Link href="/journal" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
+              Journal
+            </Link>
+            <Link href="/track" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
+              <Truck size={15} aria-hidden="true" />
+              Track
+            </Link>
+            <Link href="/account" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
+              <User size={15} aria-hidden="true" />
+              Account
             </Link>
             <button
               type="button"

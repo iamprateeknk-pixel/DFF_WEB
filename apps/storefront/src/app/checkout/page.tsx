@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, Loader2, Lock, RefreshCw, XCircle } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
-import { IndianPinSchema, formatPaiseToInr } from "@dff/validation";
+import { IndianPhoneSchema, IndianPinSchema, formatPaiseToInr } from "@dff/validation";
 import type { ServiceabilityStatus } from "@dff/contracts";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
@@ -125,11 +125,13 @@ export default function CheckoutPage() {
     return () => clearTimeout(timer);
   }, [pinCode, totals.estimatedTotalPaise, paymentMethod, cart.lines.length, retryCounter]);
 
+  const phoneValid = IndianPhoneSchema.safeParse(phone).success;
   const canPay =
     cart.lines.length > 0 &&
     !checkingQuote &&
     quote?.status === "serviceable" &&
     name.trim().length >= 2 &&
+    phoneValid &&
     line1.trim().length >= 3;
 
   const finalTotalPaise =
