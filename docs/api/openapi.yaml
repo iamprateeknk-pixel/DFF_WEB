@@ -1,0 +1,364 @@
+openapi: 3.1.0
+info:
+  title: DFFCommerce OS Internal REST Facade
+  version: 0.1.0
+  description: >
+    Versioned internal REST API facade for Dry Fruit Farm (Chirasvi Retail Pvt. Ltd.).
+    All monetary fields are integer paise. Timestamps are UTC ISO-8601.
+    PIN serviceability is restricted exclusively to checkout address entry.
+servers:
+  - url: http://localhost:9000
+    description: Local development Commerce API
+
+components:
+  securitySchemes:
+    customerSession:
+      type: apiKey
+      in: cookie
+      name: dff_customer_session
+    staffSession:
+      type: apiKey
+      in: cookie
+      name: dff_staff_session
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [code, message, request_id, retryable]
+      properties:
+        code:
+          type: string
+          example: QUOTE_EXPIRED
+        message:
+          type: string
+          example: Delivery quote has expired. Please refresh your delivery options.
+        request_id:
+          type: string
+          format: uuid
+        retryable:
+          type: boolean
+        field_errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+
+    AddressInput:
+      type: object
+      required: [recipient_name, phone, pin_code, city, state, line1]
+      properties:
+        recipient_name: { type: string, minLength: 2, maxLength: 120 }
+        phone: { type: string, pattern: "^[6-9][0-9]{9}$" }
+        pin_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        city: { type: string, minLength: 2, maxLength: 80 }
+        state: { type: string, minLength: 2, maxLength: 80 }
+        line1: { type: string, minLength: 3, maxLength: 200 }
+        line2: { type: string, maxLength: 200 }
+        landmark: { type: string, maxLength: 120 }
+
+    CheckoutQuoteRequest:
+      type: object
+      required: [cart_id, cart_version, address, payment_preference]
+      properties:
+        cart_id: { type: string }
+        cart_version: { type: integer, minimum: 1 }
+        address: { $ref: "#/components/schemas/AddressInput" }
+        payment_preference:
+          type: string
+          enum: [prepaid, cod]
+
+    CheckoutQuoteResponse:
+      type: object
+      required:
+        - quote_id
+        - status
+        - policy_version
+        - expires_at
+        - allowed_payment_methods
+        - totals
+      properties:
+        quote_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [serviceable, unserviceable, unknown]
+        policy_version: { type: integer, minimum: 1 }
+        expires_at: { type: string, format: date-time }
+        eta_min_date: { type: string, format: date, nullable: true }
+        eta_max_date: { type: string, format: date, nullable: true }
+        allowed_payment_methods:
+          type: array
+          items:
+            type: string
+            enum: [prepaid, cod]
+        totals:
+          type: object
+          required:
+            - subtotal_paise
+            - discount_paise
+            - shipping_paise
+            - cod_fee_paise
+            - tax_paise
+            - total_paise
+          properties:
+            subtotal_paise: { type: integer, minimum: 0 }
+            discount_paise: { type: integer, minimum: 0 }
+            shipping_paise: { type: integer, minimum: 0 }
+            cod_fee_paise: { type: integer, minimum: 0 }
+            tax_paise: { type: integer, minimum: 0 }
+            total_paise: { type: integer, minimum: 0 }
+
+    CheckoutAttemptRequest:
+      type: object
+      required: [quote_id, idempotency_key, payment_method]
+      properties:
+        quote_id: { type: string, format: uuid }
+        idempotency_key: { type: string, minLength: 16, maxLength: 128 }
+        payment_method:
+          type: string
+          enum: [prepaid, cod]
+
+    PaymentVerifyRequest:
+      type: object
+      required: [attempt_id, razorpay_order_id, razorpay_payment_id, razorpay_signature]
+      properties:
+        attempt_id: { type: string, format: uuid }
+        razorpay_order_id: { type: string }
+        razorpay_payment_id: { type: string }
+        razorpay_signature: { type: string }
+
+    CourierPolicyPatchRequest:
+      type: object
+      required: [expected_version, enabled, priority]
+      properties:
+        expected_version: { type: integer, minimum: 1 }
+        enabled: { type: boolean }
+        priority: { type: integer, minimum: 1, maximum: 1000 }
+        cod_allowed: { type: boolean }
+        max_weight_g: { type: integer, minimum: 1, nullable: true }
+        max_freight_paise: { type: integer, minimum: 0, nullable: true }
+        excluded_states:
+          type: array
+          items: { type: string }
+        excluded_pins:
+          type: array
+          items: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        reason: { type: string, minLength: 3, maxLength: 500 }
+
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is alive
+  /ready:
+    get:
+      summary: Readiness probe (PostgreSQL and Redis connectivity)
+      responses:
+        "200":
+          description: Service is ready
+        "503":
+          description: Dependency unavailable
+  /v1/products:
+    get:
+      summary: List published products (no PIN required)
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Published product list
+  /v1/search:
+    get:
+      summary: Search published catalogue with English/Hindi/Hinglish aliases (no PIN required)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        "200":
+          description: Search results
+  /v1/carts:
+    post:
+      summary: Create owned anonymous or authenticated cart
+      responses:
+        "201":
+          description: Cart created
+  /v1/carts/{id}:
+    patch:
+      summary: Update owned cart line quantities with optimistic version check
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated server-calculated cart
+        "409":
+          description: Cart version conflict
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/carts/{id}/offers:
+    get:
+      summary: List eligible public/scoped offers for cart
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Eligible offers
+  /v1/carts/{id}/coupons:
+    post:
+      summary: Apply coupon code to cart (server-authoritative)
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Coupon applied
+        "422":
+          description: Coupon ineligible
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/checkout/quote:
+    post:
+      summary: Automatic checkout address PIN serviceability & fee quote
+      security: [{ customerSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckoutQuoteRequest" }
+      responses:
+        "200":
+          description: Delivery quote (serviceable, unserviceable, or unknown)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckoutQuoteResponse" }
+        "409":
+          description: Cart version mismatch
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/checkout/attempt:
+    post:
+      summary: Revalidate quote, reserve stock, and create payment or COD attempt
+      security: [{ customerSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckoutAttemptRequest" }
+      responses:
+        "201":
+          description: Checkout attempt created
+        "409":
+          description: Quote expired, stock insufficient, or price changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+  /v1/payments/verify:
+    post:
+      summary: Server-side Razorpay signature & capture verification
+      security: [{ customerSession: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentVerifyRequest" }
+      responses:
+        "200":
+          description: Payment verified, pending, or failed
+  /v1/orders/{id}:
+    get:
+      summary: Get owned customer order details and permitted document references
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Order detail
+        "403":
+          description: Forbidden
+  /v1/tracking/{token}:
+    get:
+      summary: Scoped redacted DFF-branded parcel tracking timeline (no-store)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Redacted verified tracking timeline
+        "404":
+          description: Invalid or expired tracking token
+  /v1/admin/courier-policies/{id}:
+    patch:
+      summary: Update local courier allow/deny rules and priority (shipping.manage)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CourierPolicyPatchRequest" }
+      responses:
+        "200":
+          description: Policy updated and audited
+        "409":
+          description: Policy version conflict
+  /v1/admin/parcels/{id}/assign:
+    post:
+      summary: Assign eligible courier AWB to parcel (shipping.assign)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Eligible AWB assigned
+        "422":
+          description: Courier disabled or ineligible under DFF policy
+  /v1/webhooks/{provider}:
+    post:
+      summary: Receive signed external provider webhook into durable inbox
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [razorpay, shiprocket, aisensy, msg91]
+      responses:
+        "202":
+          description: Verified webhook persisted to durable inbox
+        "401":
+          description: Invalid webhook signature

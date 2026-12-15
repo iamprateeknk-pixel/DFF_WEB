@@ -1,0 +1,29 @@
+{
+  "name": "@dff/admin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dff/auth": "workspace:*",
+    "@dff/contracts": "workspace:*",
+    "@dff/design-tokens": "workspace:*",
+    "@dff/ui": "workspace:*",
+    "@dff/validation": "workspace:*",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.2",
+    "@types/react-dom": "19.1.2",
+    "@vitejs/plugin-react": "4.5.0",
+    "vite": "6.3.5"
+  },
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 5173",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests"
+  }
+}

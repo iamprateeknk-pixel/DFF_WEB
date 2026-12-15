@@ -1,0 +1,19 @@
+/**
+ * DFF Custom Backend Domain Registry (V1.3 Section 15).
+ * Modules implemented incrementally across Phases 2–7 as Medusa v2 extensions.
+ */
+export const DFF_BACKEND_MODULES = [
+  "cms",
+  "gifting",
+  "fulfillment",
+  "taxation",
+  "crm",
+  "loyalty",
+  "omnichannel",
+] as const;
+
+export type DffBackendModule = (typeof DFF_BACKEND_MODULES)[number];
+
+export * from "./fulfillment/courier-policy.js";
+export * from "./taxation/gst-snapshot.js";
+export * from "./promotion/discount-allocator.js";

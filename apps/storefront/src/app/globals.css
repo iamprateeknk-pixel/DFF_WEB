@@ -1,0 +1,18 @@
+@import "@dff/design-tokens/tokens.css";
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--dff-ivory);
+  color: var(--dff-navy);
+  font-family: "Manrope", system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}

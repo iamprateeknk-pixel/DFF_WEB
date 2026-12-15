@@ -1,0 +1,30 @@
+:root {
+  /* Modern Heritage Commerce V3 Palette */
+  --dff-navy: #020515;
+  --dff-navy-deep: #141a30;
+  --dff-gold: #d4af67;
+  --dff-ivory: #faf8f2;
+  --dff-white: #ffffff;
+  --dff-champagne: #efe3cb;
+  --dff-sage: #60765c;
+  --dff-border: #e5e2da;
+  --dff-text-muted: #646b79;
+
+  /* Radii & Spacing */
+  --dff-radius-sm: 4px;
+  --dff-radius-md: 8px;
+  --dff-max-width: 1440px;
+
+  /* Motion Budget (prefers-reduced-motion respected below) */
+  --dff-motion-fast: 150ms;
+  --dff-motion-feedback: 200ms;
+  --dff-motion-drawer: 260ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dff-motion-fast: 0ms;
+    --dff-motion-feedback: 0ms;
+    --dff-motion-drawer: 0ms;
+  }
+}

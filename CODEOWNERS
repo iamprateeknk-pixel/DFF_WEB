@@ -1,0 +1,9 @@
+# DFFCommerce OS Code Ownership
+# Update handles once team GitHub accounts are finalized.
+
+* @iamprateeknk-pixel
+/docs/spec/ @iamprateeknk-pixel
+/docs/adr/ @iamprateeknk-pixel
+/.github/ @iamprateeknk-pixel
+/packages/contracts/ @iamprateeknk-pixel
+/packages/auth/ @iamprateeknk-pixel

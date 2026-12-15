@@ -1,0 +1,39 @@
+# Local development dependencies only (PostgreSQL 16 + Redis 7).
+# Production uses managed private PostgreSQL and dedicated Redis in India region.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dff_postgres_dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dff_dev
+      POSTGRES_PASSWORD: dff_dev_password
+      POSTGRES_DB: dff_commerce
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dff_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dff_dev -d dff_commerce"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: dff_redis_dev
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - dff_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  dff_postgres_data:
+  dff_redis_data:

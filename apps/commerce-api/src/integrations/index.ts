@@ -1,0 +1,26 @@
+/**
+ * Provider Adapter Boundaries (V1.3 Section 18).
+ * Each external integration implements an isolated, independently recoverable adapter.
+ */
+export type ExternalProviderName =
+  | "razorpay"
+  | "shiprocket"
+  | "aisensy"
+  | "msg91"
+  | "email"
+  | "logic-erp"
+  | "invexa";
+
+export interface ProviderHealthStatus {
+  provider: ExternalProviderName;
+  mode: "sandbox" | "live" | "disabled";
+  healthy: boolean;
+  checked_at: string;
+}
+
+export interface IntegrationAdapter {
+  readonly provider: ExternalProviderName;
+  healthCheck(): Promise<ProviderHealthStatus>;
+}
+
+export * from "./razorpay/signature.js";

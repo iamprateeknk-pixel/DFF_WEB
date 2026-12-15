@@ -1,0 +1,23 @@
+{
+  "name": "@dff/commerce-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dff/auth": "workspace:*",
+    "@dff/contracts": "workspace:*",
+    "@dff/validation": "workspace:*",
+    "@medusajs/framework": "2.24.1",
+    "@medusajs/medusa": "2.24.1",
+    "zod": "3.24.4"
+  },
+  "scripts": {
+    "dev": "medusa develop",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "db:migrate": "medusa db:migrate",
+    "db:seed": "echo \"Synthetic seed runner will be wired in Phase 2 once Medusa models are finalized.\""
+  }
+}
