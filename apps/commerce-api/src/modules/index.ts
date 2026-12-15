@@ -27,3 +27,6 @@ export * from "./fulfillment/warehouse-service.js";
 export * from "./taxation/financial-document-service.js";
 export * from "./fulfillment/tracking-service.js";
 export * from "./crm/notification-support-service.js";
+export * from "./loyalty/loyalty-ledger-service.js";
+export * from "./gifting/gifting-service.js";
+export * from "./omnichannel/erp-sync-service.js";
