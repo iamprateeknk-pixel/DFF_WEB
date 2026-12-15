@@ -1,38 +1,176 @@
 "use client";
 
-import { CheckCircle2, Clock, PackageCheck, Truck } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { CheckCircle2, Clock, PackageCheck, Search, Truck } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { StorefrontShell } from "@/components/StorefrontShell";
+import { getApiBaseUrl } from "@/lib/collections";
 
-const DEMO_PARCELS = [
-  {
-    parcelId: "PCL-2026-00412-A",
-    carrier: "Delhivery Surface (Enabled DFF Policy v3)",
-    awb: "DLV9845120341",
-    eta: "Estimated Delivery: 18 Dec 2026 (not a guarantee)",
-    lastSynced: "Synced 15 Dec 2026, 17:40 IST",
-    events: [
-      { time: "15 Dec 2026, 17:20 IST", title: "In Transit — Jaipur Hub", source: "Carrier Verified", done: true },
-      { time: "15 Dec 2026, 14:05 IST", title: "Handed Over to Carrier (Manifest #MNF-118)", source: "Warehouse Scan", done: true },
-      { time: "15 Dec 2026, 11:30 IST", title: "Quality Check Passed & Sealed", source: "DFF QC Station", done: true },
-      { time: "15 Dec 2026, 10:12 IST", title: "Payment Verified & Order Confirmed", source: "Razorpay Server Verify", done: true },
-    ],
-  },
-];
+interface ParcelView {
+  parcel_id: string;
+  carrier_name: string;
+  awb_number: string;
+  current_status: string;
+  last_synced_at: string;
+  events: Array<{
+    provider_event_key: string;
+    status: string;
+    description: string;
+    occurred_at: string;
+  }>;
+}
 
-export default function BrandedTrackingPage() {
+const DEMO_VIEW: { order_id: string; recipient_city_state: string; parcels: ParcelView[] } = {
+  order_id: "DFF-2026-00412",
+  recipient_city_state: "Jaipur, Rajasthan",
+  parcels: [
+    {
+      parcel_id: "PCL-2026-00412-A",
+      carrier_name: "Delhivery Surface (Enabled DFF Policy)",
+      awb_number: "DLV9845120341",
+      current_status: "in_transit",
+      last_synced_at: "2026-12-15T12:10:00Z",
+      events: [
+        {
+          provider_event_key: "ev_1",
+          status: "awb_assigned",
+          description: "Quality Check Passed, Sealed & Eligible AWB Assigned",
+          occurred_at: "2026-12-15T06:00:00Z",
+        },
+        {
+          provider_event_key: "ev_2",
+          status: "picked_up",
+          description: "Handed Over to Carrier (Manifest #MNF-118)",
+          occurred_at: "2026-12-15T08:35:00Z",
+        },
+        {
+          provider_event_key: "ev_3",
+          status: "in_transit",
+          description: "In Transit — Jaipur Hub",
+          occurred_at: "2026-12-15T11:50:00Z",
+        },
+      ],
+    },
+  ],
+};
+
+function TrackingLookupInner() {
+  const searchParams = useSearchParams();
+  const initialToken = searchParams.get("token") ?? "";
+  const [tokenInput, setTokenInput] = useState(initialToken);
+  const [view, setView] = useState(DEMO_VIEW);
+  const [lookupMessage, setLookupMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const fetchToken = async (tok: string) => {
+    const clean = tok.trim();
+    if (!clean) {
+      setView(DEMO_VIEW);
+      setLookupMessage(null);
+      return;
+    }
+    setLoading(true);
+    setLookupMessage(null);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/tracking/${encodeURIComponent(clean)}`);
+      if (!res.ok) {
+        const errBody = (await res.json()) as { message?: string };
+        setLookupMessage(errBody.message ?? "Tracking token is invalid or expired.");
+        return;
+      }
+      const data = (await res.json()) as typeof DEMO_VIEW;
+      setView(data);
+    } catch {
+      setLookupMessage("Commerce API is offline locally — displaying sample verified timeline.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (initialToken) {
+      void fetchToken(initialToken);
+    }
+  }, [initialToken]);
+
   return (
-    <StorefrontShell>
-      <main style={{ maxWidth: "960px", margin: "0 auto", padding: "24px 20px" }}>
-        <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Track Your Dry Fruit Farm Order</h1>
-        <p style={{ margin: "0 0 24px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Branded tracking timeline displaying verified internal warehouse milestones and actual
-          carrier scan events only. AWB creation alone never marks an order as shipped (V3-05).
-        </p>
+    <main style={{ maxWidth: "960px", margin: "0 auto", padding: "24px 20px" }}>
+      <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Track Your Dry Fruit Farm Order</h1>
+      <p style={{ margin: "0 0 18px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+        Branded tracking timeline displaying verified internal warehouse milestones and actual
+        carrier scan events only. AWB creation alone never marks an order as shipped (V3-05).
+      </p>
 
-        {DEMO_PARCELS.map((parcel) => (
+      {/* Signed Guest Token Lookup */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void fetchToken(tokenInput);
+        }}
+        style={{ display: "flex", gap: "8px", marginBottom: "20px", flexWrap: "wrap" }}
+      >
+        <input
+          value={tokenInput}
+          onChange={(e) => setTokenInput(e.target.value)}
+          placeholder="Paste signed guest tracking token from your order confirmation..."
+          style={{
+            flex: 1,
+            minWidth: "260px",
+            minHeight: "44px",
+            padding: "8px 12px",
+            borderRadius: "6px",
+            border: `1px solid ${dffColors.border}`,
+            backgroundColor: dffColors.white,
+          }}
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            minHeight: "44px",
+            padding: "0 18px",
+            borderRadius: "6px",
+            border: "none",
+            backgroundColor: dffColors.brandNavy,
+            color: dffColors.white,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          <Search size={16} /> {loading ? "Checking..." : "Lookup Tracking"}
+        </button>
+      </form>
+
+      {lookupMessage && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: "16px",
+            padding: "12px",
+            borderRadius: "6px",
+            backgroundColor: "#FFFBEB",
+            border: "1px solid #D97706",
+            color: "#92400E",
+            fontSize: "0.875rem",
+          }}
+        >
+          {lookupMessage}
+        </div>
+      )}
+
+      <div style={{ marginBottom: "14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+        Order: <strong>{view.order_id}</strong> • Destination Region:{" "}
+        <strong>{view.recipient_city_state}</strong> (Full address &amp; phone redacted)
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+        {view.parcels.map((parcel) => (
           <section
-            key={parcel.parcelId}
+            key={parcel.parcel_id}
             style={{
               backgroundColor: dffColors.white,
               border: `1px solid ${dffColors.border}`,
@@ -53,33 +191,41 @@ export default function BrandedTrackingPage() {
               <div>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontWeight: 700, fontSize: "1.0625rem" }}>
                   <Truck size={18} color={dffColors.brandNavy} />
-                  Parcel {parcel.parcelId}
+                  Parcel {parcel.parcel_id}
                 </div>
                 <div style={{ fontSize: "0.875rem", color: dffColors.mutedText, marginTop: "4px" }}>
-                  Carrier: {parcel.carrier} • AWB: <code>{parcel.awb}</code>
+                  Carrier: {parcel.carrier_name} • AWB: <code>{parcel.awb_number}</code>
                 </div>
               </div>
               <div style={{ textAlign: "right", fontSize: "0.8125rem" }}>
-                <div style={{ fontWeight: 600, color: dffColors.sage }}>{parcel.eta}</div>
+                <div style={{ fontWeight: 700, color: dffColors.sage, textTransform: "uppercase" }}>
+                  Status: {parcel.current_status.replace(/_/g, " ")}
+                </div>
                 <div style={{ color: dffColors.mutedText, display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "4px" }}>
-                  <Clock size={14} /> {parcel.lastSynced}
+                  <Clock size={14} /> Synced {parcel.last_synced_at}
                 </div>
               </div>
             </div>
 
-            <ol style={{ listStyle: "none", padding: "16px 0 0", margin: 0, display: "flex", flexDirection: "column", gap: "16px" }}>
-              {parcel.events.map((ev) => (
-                <li key={ev.time} style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
-                  <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: "0.9375rem" }}>{ev.title}</div>
-                    <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                      {ev.time} • {ev.source}
+            {parcel.events.length === 0 ? (
+              <p style={{ marginTop: "16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                Order confirmed — awaiting warehouse packing, QC, and carrier handover scan.
+              </p>
+            ) : (
+              <ol style={{ listStyle: "none", padding: "16px 0 0", margin: 0, display: "flex", flexDirection: "column", gap: "14px" }}>
+                {[...parcel.events].reverse().map((ev) => (
+                  <li key={ev.provider_event_key} style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+                    <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.9375rem" }}>{ev.description}</div>
+                      <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                        {ev.occurred_at} • {ev.status.replace(/_/g, " ")}
+                      </div>
                     </div>
-                  </div>
-                </li>
-              ))}
-            </ol>
+                  </li>
+                ))}
+              </ol>
+            )}
 
             <div
               style={{
@@ -101,7 +247,17 @@ export default function BrandedTrackingPage() {
             </div>
           </section>
         ))}
-      </main>
+      </div>
+    </main>
+  );
+}
+
+export default function BrandedTrackingPage() {
+  return (
+    <StorefrontShell>
+      <Suspense fallback={<main style={{ padding: "24px" }}>Loading tracking...</main>}>
+        <TrackingLookupInner />
+      </Suspense>
     </StorefrontShell>
   );
 }

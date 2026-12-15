@@ -220,12 +220,14 @@ export default function StorefrontHomePage() {
             gap: "16px",
           }}
         >
-          <div
+          <Link
+            href="/gifting"
             style={{
               backgroundColor: dffColors.white,
               border: `1px solid ${dffColors.border}`,
               borderRadius: "8px",
               padding: "20px",
+              display: "block",
             }}
           >
             <Sparkles size={20} color={dffColors.brandNavy} />
@@ -233,16 +235,18 @@ export default function StorefrontHomePage() {
               Festive &amp; Corporate Gifting
             </h3>
             <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
-              Curated hampers by occasion and budget with GST invoicing and multi-address corporate
-              dispatch support (Phase 7).
+              Curated 4-jar hampers with transparent pricing, GST invoicing, and multi-address
+              corporate dispatch across India.
             </p>
-          </div>
-          <div
+          </Link>
+          <Link
+            href="/collections/all"
             style={{
               backgroundColor: dffColors.white,
               border: `1px solid ${dffColors.border}`,
               borderRadius: "8px",
               padding: "20px",
+              display: "block",
             }}
           >
             <ShieldCheck size={20} color={dffColors.sage} />
@@ -253,13 +257,15 @@ export default function StorefrontHomePage() {
               Every product page publishes grade, origin, allergens, storage guidance, and FSSAI
               verification date — zero fabricated claims.
             </p>
-          </div>
-          <div
+          </Link>
+          <Link
+            href="/stores"
             style={{
               backgroundColor: dffColors.white,
               border: `1px solid ${dffColors.border}`,
               borderRadius: "8px",
               padding: "20px",
+              display: "block",
             }}
           >
             <Store size={20} color={dffColors.brandNavy} />
@@ -270,7 +276,7 @@ export default function StorefrontHomePage() {
               Dispatched from our central Jaipur warehouse; backed by 4 Jaipur and 2 Jodhpur Dry
               Fruit Farm retail locations.
             </p>
-          </div>
+          </Link>
         </section>
       </main>
     </StorefrontShell>

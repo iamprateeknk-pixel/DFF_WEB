@@ -5,6 +5,7 @@ import { Check, Gift } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
+import { useCart } from "@/components/CartContext";
 
 const ELIGIBLE_JARS = [
   { sku: "DFF-MAMRA-250G", label: "Iranian Mamra Almonds (250g)", pricePaise: 84900 },
@@ -14,6 +15,7 @@ const ELIGIBLE_JARS = [
 ];
 
 export default function GiftingPage() {
+  const { updateQuantity, openDrawer } = useCart();
   const [selectedSkus, setSelectedSkus] = useState<string[]>(["DFF-MAMRA-250G", "DFF-W180-250G"]);
   const [giftMessage, setGiftMessage] = useState("");
   const [corpSubmitted, setCorpSubmitted] = useState(false);
@@ -21,7 +23,7 @@ export default function GiftingPage() {
   const toggleJar = (sku: string) => {
     setSelectedSkus((prev) => {
       if (prev.includes(sku)) return prev.filter((s) => s !== sku);
-      if (prev.length >= 4) return prev; // Constrained 4-jar box capacity
+      if (prev.length >= 4) return prev;
       return [...prev, sku];
     });
   };
@@ -31,6 +33,28 @@ export default function GiftingPage() {
     (sum, sku) => sum + (ELIGIBLE_JARS.find((j) => j.sku === sku)?.pricePaise ?? 0),
     0,
   );
+  const hamperTotalPaise = boxPricePaise + jarsTotalPaise;
+
+  const handleAddHamperToCart = () => {
+    if (selectedSkus.length === 0) return;
+    const variantKey = `hamper_${[...selectedSkus].sort().join("_")}`;
+    updateQuantity(
+      {
+        productId: "prod_heritage_hamper",
+        productSlug: "gifting",
+        productName: `Heritage Gift Hamper (${selectedSkus.length} jars)`,
+        variantId: variantKey,
+        sku: "DFF-HAMPER-CUSTOM",
+        packLabel: selectedSkus.join(", "),
+        netWeightG: selectedSkus.length * 250,
+        grossWeightG: selectedSkus.length * 320 + 250,
+        mrpPaise: hamperTotalPaise,
+        unitPricePaise: hamperTotalPaise,
+      },
+      1,
+    );
+    openDrawer();
+  };
 
   return (
     <StorefrontShell>
@@ -96,10 +120,27 @@ export default function GiftingPage() {
                 style={{ minHeight: "40px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
               />
             </label>
-            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "1.0625rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "1.0625rem", marginBottom: "14px" }}>
               <span>Hamper Total (Incl. ₹350 Box)</span>
-              <span>{formatPaiseToInr(boxPricePaise + jarsTotalPaise)}</span>
+              <span>{formatPaiseToInr(hamperTotalPaise)}</span>
             </div>
+            <button
+              type="button"
+              disabled={selectedSkus.length === 0}
+              onClick={handleAddHamperToCart}
+              style={{
+                width: "100%",
+                minHeight: "44px",
+                borderRadius: "6px",
+                border: "none",
+                backgroundColor: selectedSkus.length > 0 ? dffColors.brandNavy : dffColors.border,
+                color: dffColors.white,
+                fontWeight: 700,
+                cursor: selectedSkus.length > 0 ? "pointer" : "not-allowed",
+              }}
+            >
+              Add Custom Hamper to Cart
+            </button>
           </section>
 
           {/* Corporate Bulk Enquiry */}

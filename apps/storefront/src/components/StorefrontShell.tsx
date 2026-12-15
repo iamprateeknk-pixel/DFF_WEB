@@ -249,11 +249,11 @@ export function StorefrontShell({
           <Home size={18} />
           <span>Home</span>
         </Link>
-        <Link href="/#bestsellers" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
+        <Link href="/collections/all" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
           <Store size={18} />
           <span>Shop</span>
         </Link>
-        <Link href="/#gifting" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
+        <Link href="/gifting" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
           <Gift size={18} />
           <span>Gifting</span>
         </Link>
@@ -276,9 +276,9 @@ export function StorefrontShell({
           <ShoppingBag size={18} />
           <span>Cart ({totals.itemCount})</span>
         </button>
-        <Link href="/track" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
+        <Link href="/account" style={{ display: "flex", flexDirection: "column", alignItems: "center", fontSize: "0.75rem", minWidth: "56px", padding: "4px" }}>
           <User size={18} />
-          <span>Track</span>
+          <span>Account</span>
         </Link>
       </nav>
 
