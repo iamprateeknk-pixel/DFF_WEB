@@ -15,4 +15,4 @@ RUN addgroup -S dff && adduser -S dff -G dff
 COPY --from=builder --chown=dff:dff /app ./
 USER dff
 EXPOSE 9000
-CMD ["node", "apps/commerce-api/dist/modules/index.js"]
+CMD ["node", "apps/commerce-api/dist/server.js"]

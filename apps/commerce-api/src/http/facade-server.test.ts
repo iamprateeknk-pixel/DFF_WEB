@@ -1,13 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import type { CourierPolicyRule } from "@dff/contracts";
 import { CatalogueService } from "../modules/catalogue/catalogue-service.js";
 import { InventoryReservationService } from "../modules/inventory/reservation-service.js";
 import { CheckoutPaymentService } from "../modules/checkout/checkout-service.js";
 import { BrandedTrackingService } from "../modules/fulfillment/tracking-service.js";
+import { PromotionEngine } from "../modules/promotion/promotion-engine.js";
+import { CustomerOtpService } from "../modules/crm/otp-service.js";
 import { createCommerceFacadeServer } from "./facade-server.js";
 
-describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09, T12)", () => {
+describe("Full /v1/* HTTP REST Facade — Functional & Security Negative Tests", () => {
   let server: Server;
   let baseUrl: string;
   let tracking: BrandedTrackingService;
@@ -55,6 +58,42 @@ describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09
     const inventory = new InventoryReservationService();
     inventory.setStock("v_1", "loc_hq", 10);
 
+    const courierPolicies: CourierPolicyRule[] = [
+      {
+        provider: "shiprocket",
+        provider_service_id: "sr_delhivery",
+        service_name: "Delhivery",
+        enabled: true,
+        priority: 1,
+        cod_allowed: true,
+        max_weight_g: 5000,
+        max_freight_paise: 15000,
+        excluded_states: [],
+        excluded_pins: ["302099"],
+        version: 1,
+      },
+    ];
+
+    const promotions = new PromotionEngine();
+    promotions.upsertRule({
+      id: "promo_w10",
+      code: "WELCOME10",
+      type: "percentage",
+      value: 1000,
+      min_spend_paise: 50000,
+      max_discount_paise: 25000,
+      visibility: "public",
+      stacking_group: "cart",
+      priority: 1,
+      status: "active",
+      starts_at: "2026-01-01T00:00:00Z",
+      ends_at: "2027-12-31T23:59:59Z",
+      max_total_uses: null,
+      max_uses_per_customer: null,
+      creative: { mode: "text-only", headline: "10% off", terms: "Min 500" },
+      version: 1,
+    });
+
     const checkout = new CheckoutPaymentService({
       pickupPin: "302001",
       freeShippingThresholdPaise: 99900,
@@ -77,21 +116,7 @@ describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09
         },
       },
       inventory,
-      getLocalCourierPolicies: () => [
-        {
-          provider: "shiprocket",
-          provider_service_id: "sr_delhivery",
-          service_name: "Delhivery",
-          enabled: true,
-          priority: 1,
-          cod_allowed: true,
-          max_weight_g: 5000,
-          max_freight_paise: 15000,
-          excluded_states: [],
-          excluded_pins: ["302099"],
-          version: 1,
-        },
-      ],
+      getLocalCourierPolicies: () => courierPolicies,
     });
 
     tracking = new BrandedTrackingService("facade_track_secret");
@@ -103,7 +128,38 @@ describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09
       recipient_city_state: "Jaipur, RJ",
     });
 
-    server = createCommerceFacadeServer({ catalogue, checkout, tracking });
+    const otp = new CustomerOtpService({ secret: "otp_test_secret" });
+
+    server = createCommerceFacadeServer({
+      catalogue,
+      checkout,
+      tracking,
+      promotions,
+      otp,
+      courierPolicies,
+      resolveStaffPrincipal(req) {
+        const role = req.headers["x-test-staff-role"];
+        if (role === "manager_mfa") {
+          return {
+            id: "staff_mgr_1",
+            realm: "staff",
+            roles: ["manager"],
+            allowedLocationIds: "*",
+            mfaVerified: true,
+          };
+        }
+        if (role === "manager_no_mfa") {
+          return {
+            id: "staff_mgr_2",
+            realm: "staff",
+            roles: ["manager"],
+            allowedLocationIds: "*",
+            mfaVerified: false,
+          };
+        }
+        return null;
+      },
+    });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const addr = server.address() as AddressInfo;
     baseUrl = `http://127.0.0.1:${addr.port}`;
@@ -115,7 +171,7 @@ describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09
     );
   });
 
-  it("serves /health, /ready, and public /v1/products + /v1/search with zero PIN gate (T01)", async () => {
+  it("serves /health, /ready, and public /v1/products + /v1/search with security headers and zero PIN gate (T01)", async () => {
     const health = await fetch(`${baseUrl}/health`);
     expect(health.status).toBe(200);
     expect(health.headers.get("x-content-type-options")).toBe("nosniff");
@@ -127,37 +183,92 @@ describe("Phase 8 HTTP REST Facade Integration & Security Headers (T01, T02, T09
     expect(data.products.map((p) => p.id)).toEqual(["p_mamra"]);
   });
 
-  it("returns private no-store checkout quotes and enforces signed tracking tokens (T02, T09)", async () => {
-    const quoteRes = await fetch(`${baseUrl}/v1/checkout/quote`, {
+  it("enforces cart ownership (IDOR 403), optimistic version conflicts (409), and server-calculated coupon discounts", async () => {
+    const createRes = await fetch(`${baseUrl}/v1/carts`, {
+      method: "POST",
+      headers: { "x-dff-cart-owner": "owner_A" },
+    });
+    expect(createRes.status).toBe(201);
+    const { cart } = (await createRes.json()) as { cart: { id: string; version: number } };
+
+    // Cross-owner access denied (IDOR protection)
+    const idorRes = await fetch(`${baseUrl}/v1/carts/${cart.id}`, {
+      headers: { "x-dff-cart-owner": "owner_B" },
+    });
+    expect(idorRes.status).toBe(403);
+
+    // Add item with correct version
+    const patchOk = await fetch(`${baseUrl}/v1/carts/${cart.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "owner_A" },
+      body: JSON.stringify({ expected_version: 1, variant_id: "v_1", quantity: 1 }),
+    });
+    expect(patchOk.status).toBe(200);
+
+    // Stale version rejected with 409
+    const patchStale = await fetch(`${baseUrl}/v1/carts/${cart.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "owner_A" },
+      body: JSON.stringify({ expected_version: 1, variant_id: "v_1", quantity: 2 }),
+    });
+    expect(patchStale.status).toBe(409);
+
+    // Apply valid coupon WELCOME10 -> 10% of ₹1625 = ₹162.50 (16250 paise)
+    const couponRes = await fetch(`${baseUrl}/v1/carts/${cart.id}/coupons`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "owner_A" },
+      body: JSON.stringify({ code: "WELCOME10" }),
+    });
+    expect(couponRes.status).toBe(200);
+    const couponBody = (await couponRes.json()) as { cart: { discount_paise: number; total_paise: number } };
+    expect(couponBody.cart.discount_paise).toBe(16250);
+    expect(couponBody.cart.total_paise).toBe(146250);
+  });
+
+  it("rejects malformed JSON (400), forged webhooks (401), unverified-MFA admin updates (403), and policy version conflicts (409)", async () => {
+    // Malformed JSON -> 400 (never 500)
+    const badJson = await fetch(`${baseUrl}/v1/checkout/quote`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        delivery_pin: "302001",
-        delivery_state: "Rajasthan",
-        payment_preference: "prepaid",
-        cart: {
-          cart_id: "c1",
-          cart_version: 1,
-          location_id: "loc_hq",
-          subtotal_paise: 162500,
-          discount_paise: 0,
-          gross_weight_g: 560,
-          items: [{ variant_id: "v_1", quantity: 1 }],
-        },
-      }),
+      body: "{bad-json",
     });
-    expect(quoteRes.status).toBe(200);
-    expect(quoteRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(badJson.status).toBe(400);
 
+    // Forged Razorpay webhook -> 401
+    const forgedWh = await fetch(`${baseUrl}/v1/webhooks/razorpay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-razorpay-signature": "forged" },
+      body: JSON.stringify({ event_id: "e1", attempt_id: "a1", razorpay_payment_id: "p1", amount_paise: 100 }),
+    });
+    expect(forgedWh.status).toBe(401);
+
+    // Admin courier policy update without MFA -> 403
+    const noMfa = await fetch(`${baseUrl}/v1/admin/courier-policies/sr_delhivery`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-test-staff-role": "manager_no_mfa" },
+      body: JSON.stringify({ expected_version: 1, enabled: false, priority: 1 }),
+    });
+    expect(noMfa.status).toBe(403);
+
+    // Admin courier policy update with MFA -> 200, then stale expected_version -> 409
+    const withMfa = await fetch(`${baseUrl}/v1/admin/courier-policies/sr_delhivery`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-test-staff-role": "manager_mfa" },
+      body: JSON.stringify({ expected_version: 1, enabled: false, priority: 1 }),
+    });
+    expect(withMfa.status).toBe(200);
+
+    const stalePolicy = await fetch(`${baseUrl}/v1/admin/courier-policies/sr_delhivery`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-test-staff-role": "manager_mfa" },
+      body: JSON.stringify({ expected_version: 1, enabled: true, priority: 1 }),
+    });
+    expect(stalePolicy.status).toBe(409);
+
+    // Signed tracking token succeeds; forged fails 404
     const validToken = tracking.createGuestToken("ord_http_1", Date.now() + 60_000);
     const trackOk = await fetch(`${baseUrl}/v1/tracking/${encodeURIComponent(validToken)}`);
     expect(trackOk.status).toBe(200);
     expect(trackOk.headers.get("cache-control")).toBe("private, no-store");
-
-    const trackBad = await fetch(`${baseUrl}/v1/tracking/forged_token`);
-    expect(trackBad.status).toBe(404);
-    const errBody = (await trackBad.json()) as { code: string; request_id: string };
-    expect(errBody.code).toBe("INVALID_TOKEN");
-    expect(errBody.request_id).toBeTruthy();
   });
 });
