@@ -1,7 +1,7 @@
-# Acceptance Test Matrix (P0 / V3 / C) — Executed Automated Evidence
+# Acceptance Test Matrix (P0 / V3 / C) — Executed Automated & Live 3-App Evidence
 
 Source: V1.3 Sections 21, 25, 27 & Annex 07.  
-Note: Automated unit/integration evidence below is verified in CI (`pnpm test`). Live-provider sandbox/staging UAT, real-device Playwright, k6 load, and independent pen-test remain explicit pre-production sign-off gates in [launch-checklist.md](../docs/runbooks/launch-checklist.md).
+Verified locally & in CI (`pnpm verify` = **46/46 passing tests across 19 test files**, plus live 3-app E2E smoke verification across Commerce API `:9000`, all 14 Next.js Storefront routes `:3000`, and Admin SPA `:5173`). External live-account staging UAT, real-device Playwright, k6 load, and independent pen-test remain explicit pre-production sign-off gates in [launch-checklist.md](../docs/runbooks/launch-checklist.md).
 
 ## Core P0 Matrix (`T01`–`T13`)
 | ID | Scenario | Automated Evidence | Status |

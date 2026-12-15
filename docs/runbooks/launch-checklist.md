@@ -7,7 +7,7 @@ Source: V1.3 Sections 20, 22 & Annex 07–09.
 - [x] `pnpm verify` passes (`build:packages`, `typecheck`, `lint`, `test`, `build`).
 - [x] Secret hygiene scan clean (zero live keys or credentials in repo).
 - [x] Unit & integration suite covers `T01`–`T13`, `V3-01`–`V3-06` logic, and `C01`–`C12` rules.
-- [x] Non-root multi-stage Dockerfiles (`infrastructure/docker/Dockerfile.api`, `Dockerfile.storefront`).
+- [x] Non-root multi-stage Dockerfiles (`infrastructure/docker/Dockerfile.api`, `Dockerfile.storefront`, `Dockerfile.admin`).
 
 ## 2. Pre-Launch Staging & External Provider Gates (Requires Live/Sandbox Credentials)
 - [ ] Close remaining items in [open-decisions.md](../spec/open-decisions.md) (brand ICC logo, Razorpay/Shiprocket/MSG91/AiSensy/SES accounts, commercial rules).

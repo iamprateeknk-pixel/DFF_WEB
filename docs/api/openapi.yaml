@@ -314,15 +314,67 @@ paths:
           description: Redacted verified tracking timeline
         "404":
           description: Invalid or expired tracking token
+  /v1/products/{slug}:
+    get:
+      summary: Get single published product with food disclosures (no PIN required)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Published product detail
+        "404":
+          description: Product not found
+  /v1/carts/{id}/coupons/{code}:
+    delete:
+      summary: Remove coupon code from owned cart
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Coupon removed and cart recalculated
+  /v1/auth/otp/request:
+    post:
+      summary: Request rate-limited 3-minute mobile/email OTP challenge
+      responses:
+        "200":
+          description: OTP challenge issued (plaintext never returned in HTTP body)
+        "429":
+          description: Resend cooldown or rate limit exceeded
+  /v1/auth/otp/verify:
+    post:
+      summary: Verify single-use customer OTP challenge
+      responses:
+        "200":
+          description: OTP verified and session created
+        "401":
+          description: Invalid, expired, or already-used OTP
+  /v1/admin/courier-policies:
+    get:
+      summary: List local DFF courier allow/deny rules (shipping.manage or shipping.assign)
+      security: [{ staffSession: [] }]
+      responses:
+        "200":
+          description: Courier policy list
   /v1/admin/courier-policies/{id}:
     patch:
-      summary: Update local courier allow/deny rules and priority (shipping.manage)
+      summary: Update local courier allow/deny rules and priority (shipping.manage + MFA)
       security: [{ staffSession: [] }]
       parameters:
         - name: id
           in: path
           required: true
-          schema: { type: string, format: uuid }
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -335,21 +387,78 @@ paths:
           description: Policy version conflict
   /v1/admin/parcels/{id}/assign:
     post:
-      summary: Assign eligible courier AWB to parcel (shipping.assign)
+      summary: Assign eligible courier AWB to QC-passed fulfillment parcel (shipping.assign)
       security: [{ staffSession: [] }]
       parameters:
         - name: id
           in: path
           required: true
-          schema: { type: string, format: uuid }
+          schema: { type: string }
       responses:
         "200":
-          description: Eligible AWB assigned
+          description: Eligible AWB assigned (fulfillment stays ready until handover)
         "422":
-          description: Courier disabled or ineligible under DFF policy
+          description: QC missing or courier disabled/ineligible under DFF policy
+  /v1/admin/exceptions:
+    get:
+      summary: List open checkout/payment/shipping reconciliation exceptions
+      security: [{ staffSession: [] }]
+      responses:
+        "200":
+          description: Reconciliation exception queue
+  /v1/admin/catalogue/csv-import:
+    post:
+      summary: Bulk CSV catalogue import with dry-run validation & per-row error reporting (catalogue.write)
+      security: [{ staffSession: [] }]
+      responses:
+        "200":
+          description: Dry-run or import summary
+  /v1/admin/promotions/{code}/pause:
+    post:
+      summary: Emergency pause coupon campaign (promotions.approve + MFA)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Promotion paused
+  /v1/admin/cms/{slug}/draft:
+    post:
+      summary: Create sanitized Website Studio page draft version (cms.draft)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Draft version created
+  /v1/admin/cms/{slug}/publish:
+    post:
+      summary: Approve and atomically publish Website Studio version (cms.publish + MFA)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Version published atomically
+  /v1/admin/integrations/health:
+    get:
+      summary: Check masked provider health & configuration status (settings.technical + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "200":
+          description: Provider health statuses with masked credentials
   /v1/webhooks/{provider}:
     post:
-      summary: Receive signed external provider webhook into durable inbox
+      summary: Receive signed external provider webhook (razorpay HMAC or shiprocket token)
       parameters:
         - name: provider
           in: path
@@ -361,4 +470,4 @@ paths:
         "202":
           description: Verified webhook persisted to durable inbox
         "401":
-          description: Invalid webhook signature
+          description: Invalid webhook signature or token
