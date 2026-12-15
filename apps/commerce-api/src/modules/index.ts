@@ -30,3 +30,5 @@ export * from "./crm/notification-support-service.js";
 export * from "./loyalty/loyalty-ledger-service.js";
 export * from "./gifting/gifting-service.js";
 export * from "./omnichannel/erp-sync-service.js";
+export * from "./integration-hub/outbox-worker.js";
+export * from "./catalogue/csv-import.js";

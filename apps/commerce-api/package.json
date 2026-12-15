@@ -19,6 +19,6 @@
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "db:migrate": "medusa db:migrate",
-    "db:seed": "echo \"Synthetic seed runner will be wired in Phase 2 once Medusa models are finalized.\""
+    "db:seed": "tsc -p tsconfig.json && node dist/scripts/seed.js"
   }
 }
