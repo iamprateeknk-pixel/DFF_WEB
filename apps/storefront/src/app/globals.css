@@ -16,3 +16,17 @@ a {
   color: inherit;
   text-decoration: none;
 }
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--dff-navy);
+  outline-offset: 2px;
+}
+
+@media (min-width: 768px) {
+  .dff-mobile-nav {
+    display: none !important;
+  }
+}

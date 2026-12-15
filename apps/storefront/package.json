@@ -8,6 +8,7 @@
     "@dff/design-tokens": "workspace:*",
     "@dff/ui": "workspace:*",
     "@dff/validation": "workspace:*",
+    "lucide-react": "0.511.0",
     "next": "15.5.12",
     "react": "19.1.0",
     "react-dom": "19.1.0"

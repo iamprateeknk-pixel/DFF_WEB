@@ -1,0 +1,271 @@
+import { useMemo, useState } from "react";
+import { ShieldAlert, ShieldCheck, Truck } from "lucide-react";
+import type { CourierPolicyRule } from "@dff/contracts";
+import { dffColors } from "@dff/design-tokens";
+import { formatPaiseToInr } from "@dff/validation";
+
+const INITIAL_POLICIES: CourierPolicyRule[] = [
+  {
+    provider: "shiprocket",
+    provider_service_id: "sr_bluedart_air",
+    service_name: "BlueDart Air",
+    enabled: false,
+    priority: 1,
+    cod_allowed: true,
+    max_weight_g: 5000,
+    max_freight_paise: 18000,
+    excluded_states: [],
+    excluded_pins: [],
+    version: 3,
+  },
+  {
+    provider: "shiprocket",
+    provider_service_id: "sr_delhivery_surface",
+    service_name: "Delhivery Surface",
+    enabled: true,
+    priority: 2,
+    cod_allowed: true,
+    max_weight_g: 10000,
+    max_freight_paise: 15000,
+    excluded_states: ["Assam"],
+    excluded_pins: ["302099"],
+    version: 2,
+  },
+  {
+    provider: "shiprocket",
+    provider_service_id: "sr_xpressbees",
+    service_name: "XpressBees Standard",
+    enabled: true,
+    priority: 3,
+    cod_allowed: false,
+    max_weight_g: 2500,
+    max_freight_paise: 10000,
+    excluded_states: [],
+    excluded_pins: [],
+    version: 1,
+  },
+];
+
+const SIMULATED_PROVIDER_QUOTES = [
+  { provider_service_id: "sr_bluedart_air", freight_paise: 9500, eta_days: 2, cod_supported: true },
+  { provider_service_id: "sr_delhivery_surface", freight_paise: 6500, eta_days: 4, cod_supported: true },
+  { provider_service_id: "sr_xpressbees", freight_paise: 5500, eta_days: 5, cod_supported: false },
+];
+
+export function CourierPolicyWorkspace() {
+  const [policies, setPolicies] = useState<CourierPolicyRule[]>(INITIAL_POLICIES);
+  const [simPin, setSimPin] = useState("302001");
+  const [simWeightG, setSimWeightG] = useState(1000);
+  const [simMode, setSimMode] = useState<"prepaid" | "cod">("prepaid");
+
+  const toggleEnabled = (id: string) => {
+    setPolicies((prev) =>
+      prev.map((p) =>
+        p.provider_service_id === id
+          ? { ...p, enabled: !p.enabled, version: p.version + 1 }
+          : p,
+      ),
+    );
+  };
+
+  const toggleCod = (id: string) => {
+    setPolicies((prev) =>
+      prev.map((p) =>
+        p.provider_service_id === id
+          ? { ...p, cod_allowed: !p.cod_allowed, version: p.version + 1 }
+          : p,
+      ),
+    );
+  };
+
+  const eligibleSimulation = useMemo(() => {
+    return policies
+      .filter((p) => {
+        if (!p.enabled) return false;
+        if (p.excluded_pins.includes(simPin.trim())) return false;
+        if (p.max_weight_g !== null && simWeightG > p.max_weight_g) return false;
+        const providerQuote = SIMULATED_PROVIDER_QUOTES.find(
+          (q) => q.provider_service_id === p.provider_service_id,
+        );
+        if (!providerQuote) return false;
+        if (simMode === "cod" && (!p.cod_allowed || !providerQuote.cod_supported)) return false;
+        return true;
+      })
+      .sort((a, b) => a.priority - b.priority);
+  }, [policies, simPin, simWeightG, simMode]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+      <div
+        style={{
+          backgroundColor: dffColors.white,
+          border: `1px solid ${dffColors.border}`,
+          borderRadius: "8px",
+          padding: "20px",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+          <Truck size={18} color={dffColors.brandNavy} />
+          <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+            Local DFF Courier Allow / Deny Policy (T05 Authority)
+          </h2>
+        </div>
+        <p style={{ margin: "0 0 16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+          Disabling a courier excludes it from checkout quotes, fallback selection, manual override,
+          and new AWB dispatch. Existing AWBs are never silently altered.
+        </p>
+
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
+                <th style={{ padding: "10px 8px" }}>Courier Service</th>
+                <th style={{ padding: "10px 8px" }}>Status</th>
+                <th style={{ padding: "10px 8px" }}>Priority</th>
+                <th style={{ padding: "10px 8px" }}>COD</th>
+                <th style={{ padding: "10px 8px" }}>Max Weight</th>
+                <th style={{ padding: "10px 8px" }}>Max Freight</th>
+                <th style={{ padding: "10px 8px" }}>Excluded PINs</th>
+                <th style={{ padding: "10px 8px" }}>Version</th>
+              </tr>
+            </thead>
+            <tbody>
+              {policies.map((p) => (
+                <tr key={p.provider_service_id} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                  <td style={{ padding: "12px 8px", fontWeight: 600 }}>
+                    {p.service_name}
+                    <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                      {p.provider_service_id}
+                    </div>
+                  </td>
+                  <td style={{ padding: "12px 8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleEnabled(p.provider_service_id)}
+                      style={{
+                        minHeight: "34px",
+                        padding: "4px 12px",
+                        borderRadius: "6px",
+                        border: "none",
+                        backgroundColor: p.enabled ? dffColors.sage : "#DC2626",
+                        color: dffColors.white,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {p.enabled ? "Enabled" : "Disabled"}
+                    </button>
+                  </td>
+                  <td style={{ padding: "12px 8px" }}>#{p.priority}</td>
+                  <td style={{ padding: "12px 8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleCod(p.provider_service_id)}
+                      style={{
+                        minHeight: "32px",
+                        padding: "4px 10px",
+                        borderRadius: "6px",
+                        border: `1px solid ${dffColors.border}`,
+                        backgroundColor: p.cod_allowed ? dffColors.champagne : dffColors.ivory,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {p.cod_allowed ? "Allowed" : "Prepaid Only"}
+                    </button>
+                  </td>
+                  <td style={{ padding: "12px 8px" }}>{p.max_weight_g ? `${p.max_weight_g} g` : "—"}</td>
+                  <td style={{ padding: "12px 8px" }}>
+                    {p.max_freight_paise !== null ? formatPaiseToInr(p.max_freight_paise) : "—"}
+                  </td>
+                  <td style={{ padding: "12px 8px" }}>
+                    {p.excluded_pins.length > 0 ? p.excluded_pins.join(", ") : "None"}
+                  </td>
+                  <td style={{ padding: "12px 8px" }}>v{p.version}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Live Policy Simulator */}
+      <div
+        style={{
+          backgroundColor: dffColors.white,
+          border: `1px solid ${dffColors.border}`,
+          borderRadius: "8px",
+          padding: "20px",
+        }}
+      >
+        <h3 style={{ margin: "0 0 12px", fontSize: "1rem" }}>Live Policy Simulator</h3>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", marginBottom: "16px" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+            Delivery PIN
+            <input
+              value={simPin}
+              onChange={(e) => setSimPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+            />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+            Gross Weight (g)
+            <input
+              type="number"
+              value={simWeightG}
+              onChange={(e) => setSimWeightG(Number(e.target.value) || 0)}
+              style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+            />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+            Payment Mode
+            <select
+              value={simMode}
+              onChange={(e) => setSimMode(e.target.value as "prepaid" | "cod")}
+              style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+            >
+              <option value="prepaid">Prepaid</option>
+              <option value="cod">Cash on Delivery</option>
+            </select>
+          </label>
+        </div>
+
+        {eligibleSimulation.length === 0 ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "12px",
+              borderRadius: "6px",
+              backgroundColor: "#FEF2F2",
+              border: "1px solid #DC2626",
+              color: "#991B1B",
+              fontSize: "0.875rem",
+            }}
+          >
+            <ShieldAlert size={18} />
+            No eligible enabled courier for PIN {simPin} ({simWeightG}g, {simMode}). Checkout will
+            block payment and preserve cart.
+          </div>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "12px",
+              borderRadius: "6px",
+              backgroundColor: "#EEF5EF",
+              border: `1px solid ${dffColors.sage}`,
+              fontSize: "0.875rem",
+            }}
+          >
+            <ShieldCheck size={18} color={dffColors.sage} />
+            Eligible ranked couriers:{" "}
+            <strong>{eligibleSimulation.map((c) => c.service_name).join(" → ")}</strong>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
