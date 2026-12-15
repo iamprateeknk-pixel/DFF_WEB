@@ -23,3 +23,5 @@ export * from "./inventory/reservation-service.js";
 export * from "./crm/otp-service.js";
 export * from "./cms/website-studio-service.js";
 export * from "./checkout/checkout-service.js";
+export * from "./fulfillment/warehouse-service.js";
+export * from "./taxation/financial-document-service.js";
