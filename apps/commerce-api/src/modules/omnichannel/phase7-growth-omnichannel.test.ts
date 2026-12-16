@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { LoyaltyLedgerService } from "../loyalty/loyalty-ledger-service.js";
 import { validateHamperSelection } from "../gifting/gifting-service.js";
 import { OmnichannelErpBoundaryService } from "./erp-sync-service.js";
+import { GrowthAnalyticsService } from "./growth-analytics-service.js";
 
-describe("Phase 7 Growth — Loyalty Ledger, Gifting Hampers, ERP Sync & Net Sales Analytics", () => {
+describe("Phase 7 Growth — Loyalty Ledger, Gifting Hampers, ERP Sync, Abandoned Carts & Profit Analytics", () => {
   it("maintains append-only loyalty ledger with idempotency and balance guards", () => {
     const ledger = new LoyaltyLedgerService();
     const earn1 = ledger.append({
@@ -113,5 +114,59 @@ describe("Phase 7 Growth — Loyalty Ledger, Gifting Hampers, ERP Sync & Net Sal
       }),
     ).toBe(false);
     expect(erp.getNetSalesSummary()).toEqual({ order_count: 1, net_sales_paise: 75000 });
+  });
+
+  it("enforces consent & frequency caps on abandoned cart recovery and computes contribution margin in integer paise (Sec 14)", () => {
+    const growth = new GrowthAnalyticsService(24 * 60 * 60 * 1000);
+    const now = 1_700_000_000_000;
+
+    growth.registerAbandonedCart({
+      cart_id: "c_consent_1",
+      customer_id: "cust_A",
+      subtotal_paise: 120000,
+      abandoned_at_ms: now - 3600_000,
+      marketing_consented: true,
+    });
+    growth.registerAbandonedCart({
+      cart_id: "c_consent_2_same_cust",
+      customer_id: "cust_A",
+      subtotal_paise: 90000,
+      abandoned_at_ms: now - 1800_000,
+      marketing_consented: true,
+    });
+    growth.registerAbandonedCart({
+      cart_id: "c_no_consent",
+      customer_id: "cust_B",
+      subtotal_paise: 150000,
+      abandoned_at_ms: now - 3600_000,
+      marketing_consented: false,
+    });
+
+    const batch1 = growth.runRecoveryBatch(now);
+    expect(batch1.find((r) => r.cart_id === "c_consent_1")?.status).toBe("sent");
+    expect(batch1.find((r) => r.cart_id === "c_consent_2_same_cust")?.status).toBe(
+      "suppressed_frequency_cap",
+    );
+    expect(batch1.find((r) => r.cart_id === "c_no_consent")?.status).toBe("suppressed_no_consent");
+
+    // Re-running batch deduplicates already-sent cart
+    const batch2 = growth.runRecoveryBatch(now + 1000);
+    expect(batch2.find((r) => r.cart_id === "c_consent_1")?.status).toBe("deduplicated");
+
+    // Contribution margin excludes GST and sums COGS + packaging + freight + gateway + ad cost
+    const profit = growth.recordOrderProfit({
+      order_id: "ORD-901",
+      gross_merchandise_excl_tax_paise: 150000,
+      discount_paise: 10000,
+      cogs_paise: 80000,
+      packaging_paise: 3000,
+      freight_paise: 6500,
+      gateway_fee_paise: 2800,
+      ad_cost_paise: 5000,
+    });
+    expect(profit.net_revenue_excl_tax_paise).toBe(140000);
+    expect(profit.total_variable_cost_paise).toBe(97300);
+    expect(profit.contribution_margin_paise).toBe(42700);
+    expect(growth.getProfitSummary().total_contribution_margin_paise).toBe(42700);
   });
 });

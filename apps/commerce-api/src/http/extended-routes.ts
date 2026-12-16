@@ -1422,5 +1422,55 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
     return true;
   }
 
+  // --- Admin Profit Contribution Margin & Consent-Gated Abandoned Cart Recovery (V1.3 Sec 14) ---
+  const quoteApproveMatch = /^\/v1\/admin\/finance\/quotations\/([^/]+)\/approve$/.exec(path);
+  if (quoteApproveMatch && method === "POST" && deps.finance) {
+    const principal = requireStaff("finance.refund_approve");
+    if (!principal) return true;
+    const quoteId = decodeURIComponent(quoteApproveMatch[1]!);
+    const approved = deps.finance.approveQuotation(quoteId, principal.id);
+    if (!approved) {
+      err(404, "QUOTATION_NOT_FOUND", "Quotation not found or already converted.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.quotation.approved",
+      resource_type: "quotation",
+      resource_id: approved.id,
+    });
+    json(200, { quotation: approved }, "private, no-store");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/admin/analytics/profit" && deps.growthAnalytics) {
+    if (!requireStaff("finance.reconcile") && !requireStaff("orders.read")) return true;
+    json(200, deps.growthAnalytics.getProfitSummary(), "private, no-store");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/admin/abandoned-carts" && deps.growthAnalytics) {
+    if (!requireStaff("orders.read")) return true;
+    json(200, { abandoned_carts: deps.growthAnalytics.listAbandonedCarts() }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/abandoned-carts/dispatch" && deps.growthAnalytics) {
+    const principal = requireStaff("promotions.approve");
+    if (!principal) return true;
+    const results = deps.growthAnalytics.runRecoveryBatch();
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "crm.abandoned_cart.batch_dispatched",
+      resource_type: "abandoned_cart",
+      resource_id: `count_${results.length}`,
+      after: { results },
+    });
+    json(200, { results }, "private, no-store");
+    return true;
+  }
+
   return false;
 }

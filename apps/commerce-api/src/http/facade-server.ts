@@ -77,6 +77,7 @@ export interface FacadeDeps {
   support?: import("../modules/crm/notification-support-service.js").NotificationAndSupportService;
   accounts?: import("../modules/crm/account-growth-service.js").CustomerAccountAndGrowthService;
   erpBoundary?: import("../modules/omnichannel/erp-sync-service.js").OmnichannelErpBoundaryService;
+  growthAnalytics?: import("../modules/omnichannel/growth-analytics-service.js").GrowthAnalyticsService;
   outbox?: import("../modules/integration-hub/outbox-worker.js").DurableOutboxWorker;
   audit?: import("../modules/audit/audit-service.js").AuditTrailService;
   pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
@@ -248,7 +249,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
     );
 
     if (deps.finance) {
-      deps.finance.issueGstInvoice({
+      const issuedInv = deps.finance.issueGstInvoice({
         order_id: orderId,
         fiscal_year: "FY26-27",
         seller_state_code: "08",
@@ -265,6 +266,21 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           },
         ],
       });
+      if (deps.pgRepository) {
+        const seqMatch = /\/(\d+)$/.exec(issuedInv.invoice_number);
+        void deps.pgRepository
+          .insertInvoiceSnapshot({
+            id: issuedInv.id,
+            order_id: issuedInv.order_id,
+            fiscal_year: issuedInv.fiscal_year,
+            sequence_number: seqMatch ? Number(seqMatch[1]) : 1,
+            invoice_number: issuedInv.invoice_number,
+            grand_total_paise: issuedInv.snapshot.grand_total_paise,
+            snapshot: issuedInv.snapshot,
+            issued_at: issuedInv.issued_at,
+          })
+          .catch(() => undefined);
+      }
       if (params.paymentMethod === "cod") {
         deps.finance.setCodOrderDue(orderId);
       }
@@ -281,12 +297,24 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
 
     if (deps.loyalty && params.ownerId && params.ownerId !== "guest") {
       const earnedPts = Math.max(1, Math.floor(params.amountPaise / 10000));
-      deps.loyalty.append({
+      const appended = deps.loyalty.append({
         customer_id: params.ownerId,
         type: "earn",
         points: earnedPts,
         reference_key: `earn:${orderId}`,
       });
+      if (appended.ok && !appended.deduplicated && deps.pgRepository) {
+        void deps.pgRepository
+          .insertLoyaltyEntry({
+            id: appended.entry.id,
+            customer_id: appended.entry.customer_id,
+            entry_type: appended.entry.type,
+            delta_points: appended.entry.delta_points,
+            reference_key: appended.entry.reference_key,
+            created_at: appended.entry.created_at,
+          })
+          .catch(() => undefined);
+      }
     }
 
     if (deps.erpBoundary) {
@@ -297,12 +325,36 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       });
     }
 
+    if (deps.growthAnalytics) {
+      const exclTax = Math.round(params.amountPaise / 1.05);
+      deps.growthAnalytics.recordOrderProfit({
+        order_id: orderId,
+        gross_merchandise_excl_tax_paise: exclTax,
+        discount_paise: 0,
+        cogs_paise: Math.round(exclTax * 0.58),
+        packaging_paise: 3500,
+        freight_paise: 6500,
+        gateway_fee_paise: params.paymentMethod === "prepaid" ? Math.round(params.amountPaise * 0.02) : 0,
+        ad_cost_paise: 0,
+      });
+    }
+
     if (deps.outbox) {
-      deps.outbox.enqueue({
+      const ev = deps.outbox.enqueue({
         event_type: "order.confirmed",
         correlation_id: orderId,
         payload: { order_id: orderId, payment_method: params.paymentMethod, amount_paise: params.amountPaise },
       });
+      if (deps.pgRepository) {
+        void deps.pgRepository
+          .insertOutboxEvent({
+            id: ev.id,
+            event_type: ev.event_type,
+            correlation_id: ev.correlation_id,
+            payload: ev.payload,
+          })
+          .catch(() => undefined);
+      }
     }
 
     const record: ConfirmedOrderRecord = {
@@ -814,6 +866,9 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         existing.excluded_states = parsed.data.excluded_states;
         existing.excluded_pins = parsed.data.excluded_pins;
         existing.version += 1;
+        if (deps.pgRepository) {
+          void deps.pgRepository.upsertCourierPolicy(existing).catch(() => undefined);
+        }
         deps.audit?.record({
           actor_id: principal.id,
           actor_realm: "staff",

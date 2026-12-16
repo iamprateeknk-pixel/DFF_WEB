@@ -13,6 +13,7 @@ import { WebsiteStudioService } from "./modules/cms/website-studio-service.js";
 import { FinancialDocumentService } from "./modules/taxation/financial-document-service.js";
 import { LoyaltyLedgerService } from "./modules/loyalty/loyalty-ledger-service.js";
 import { OmnichannelErpBoundaryService } from "./modules/omnichannel/erp-sync-service.js";
+import { GrowthAnalyticsService } from "./modules/omnichannel/growth-analytics-service.js";
 import { DurableOutboxWorker } from "./modules/integration-hub/outbox-worker.js";
 import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
@@ -20,10 +21,15 @@ import { createStaffPrincipalResolver } from "./security/staff-auth.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
 import { runMigrationsUp } from "./db/migration-runner.js";
 import { createPgPoolFromEnv, DffPostgresRepository } from "./db/pg-repository.js";
+import { validateCommerceEnv } from "./config/env.js";
 
 /**
  * Runnable HTTP Entrypoint for @dff/commerce-api (port 9000 by default).
+ * Enforces strict environment schema validation when NODE_ENV === "production" (Annex 05).
  */
+if (process.env.NODE_ENV === "production") {
+  validateCommerceEnv(process.env);
+}
 const port = Number(process.env.PORT ?? 9000);
 const razorpaySecret = process.env.RAZORPAY_KEY_SECRET ?? "local-dev-razorpay-secret";
 
@@ -613,6 +619,32 @@ erpBoundary.recordVerifiedPurchase({
   gross_paise: 162500,
   discount_paise: 0,
 });
+const growthAnalytics = new GrowthAnalyticsService();
+growthAnalytics.recordOrderProfit({
+  order_id: "DFF-2026-00412",
+  gross_merchandise_excl_tax_paise: 154762,
+  discount_paise: 0,
+  cogs_paise: 89500,
+  packaging_paise: 3500,
+  freight_paise: 6500,
+  gateway_fee_paise: 3250,
+  ad_cost_paise: 4500,
+});
+growthAnalytics.registerAbandonedCart({
+  cart_id: "cart_abn_consent_1",
+  customer_id: "cust_seed_aarav",
+  subtotal_paise: 162500,
+  abandoned_at_ms: Date.now() - 3 * 60 * 60 * 1000,
+  marketing_consented: true,
+});
+growthAnalytics.registerAbandonedCart({
+  cart_id: "cart_abn_optout_2",
+  customer_id: "cust_seed_optout",
+  subtotal_paise: 84900,
+  abandoned_at_ms: Date.now() - 2 * 60 * 60 * 1000,
+  marketing_consented: false,
+});
+
 const outbox = new DurableOutboxWorker();
 const audit = new AuditTrailService();
 const pgPool = createPgPoolFromEnv();
@@ -690,6 +722,7 @@ const server = createCommerceFacadeServer({
   support,
   accounts,
   erpBoundary,
+  growthAnalytics,
   outbox,
   audit,
   pgRepository,
