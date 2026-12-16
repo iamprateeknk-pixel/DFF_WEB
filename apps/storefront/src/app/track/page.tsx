@@ -1,9 +1,11 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Clock, PackageCheck, Search, Truck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, PackageCheck, Search, Truck } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { formatUtcToIst } from "@dff/ui";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { getApiBaseUrl } from "@/lib/collections";
 
@@ -12,6 +14,8 @@ interface ParcelView {
   carrier_name: string;
   awb_number: string;
   current_status: string;
+  estimated_delivery_date?: string | null;
+  exception_resolution_note?: string | null;
   last_synced_at: string;
   events: Array<{
     provider_event_key: string;
@@ -30,7 +34,8 @@ const DEMO_VIEW: { order_id: string; recipient_city_state: string; parcels: Parc
       carrier_name: "Delhivery Surface (Enabled DFF Policy)",
       awb_number: "DLV9845120341",
       current_status: "in_transit",
-      last_synced_at: "2026-12-15T12:10:00Z",
+      estimated_delivery_date: "2026-12-17",
+      last_synced_at: "2026-12-16T04:10:00Z",
       events: [
         {
           provider_event_key: "ev_1",
@@ -99,7 +104,7 @@ function TrackingLookupInner() {
       <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Track Your Dry Fruit Farm Order</h1>
       <p style={{ margin: "0 0 18px", fontSize: "0.875rem", color: dffColors.mutedText }}>
         Branded tracking timeline displaying verified internal warehouse milestones and actual
-        carrier scan events only. AWB creation alone never marks an order as shipped (V3-05).
+        carrier scan events in IST. AWB creation alone never marks an order as shipped (V3-05).
       </p>
 
       {/* Signed Guest Token Lookup */}
@@ -164,89 +169,143 @@ function TrackingLookupInner() {
 
       <div style={{ marginBottom: "14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
         Order: <strong>{view.order_id}</strong> • Destination Region:{" "}
-        <strong>{view.recipient_city_state}</strong> (Full address &amp; phone redacted)
+        <strong>{view.recipient_city_state}</strong> • Parcels: <strong>{view.parcels.length}</strong>{" "}
+        (Full street address &amp; phone redacted on guest view)
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-        {view.parcels.map((parcel) => (
-          <section
-            key={parcel.parcel_id}
-            style={{
-              backgroundColor: dffColors.white,
-              border: `1px solid ${dffColors.border}`,
-              borderRadius: "8px",
-              padding: "24px",
-            }}
-          >
-            <div
+        {view.parcels.map((parcel, idx) => {
+          const isException = ["ndr", "rto", "exception", "lost", "damaged"].includes(
+            parcel.current_status,
+          );
+          const syncAgeHours =
+            (Date.now() - Date.parse(parcel.last_synced_at)) / (60 * 60 * 1000);
+          const isStale = Number.isFinite(syncAgeHours) && syncAgeHours > 24;
+
+          return (
+            <section
+              key={parcel.parcel_id}
               style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                gap: "12px",
-                paddingBottom: "16px",
-                borderBottom: `1px solid ${dffColors.border}`,
+                backgroundColor: dffColors.white,
+                border: `1px solid ${isException ? "#D97706" : dffColors.border}`,
+                borderRadius: "8px",
+                padding: "24px",
               }}
             >
-              <div>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontWeight: 700, fontSize: "1.0625rem" }}>
-                  <Truck size={18} color={dffColors.brandNavy} />
-                  Parcel {parcel.parcel_id}
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  paddingBottom: "16px",
+                  borderBottom: `1px solid ${dffColors.border}`,
+                }}
+              >
+                <div>
+                  <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontWeight: 700, fontSize: "1.0625rem" }}>
+                    <Truck size={18} color={dffColors.brandNavy} />
+                    Parcel {idx + 1} of {view.parcels.length} ({parcel.parcel_id})
+                  </div>
+                  <div style={{ fontSize: "0.875rem", color: dffColors.mutedText, marginTop: "4px" }}>
+                    Carrier: {parcel.carrier_name} • AWB: <code>{parcel.awb_number}</code>
+                    {parcel.estimated_delivery_date
+                      ? ` • Estimated Delivery: ${parcel.estimated_delivery_date}`
+                      : ""}
+                  </div>
                 </div>
-                <div style={{ fontSize: "0.875rem", color: dffColors.mutedText, marginTop: "4px" }}>
-                  Carrier: {parcel.carrier_name} • AWB: <code>{parcel.awb_number}</code>
+                <div style={{ textAlign: "right", fontSize: "0.8125rem" }}>
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      color: isException ? "#B45309" : dffColors.sage,
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Status: {parcel.current_status.replace(/_/g, " ")}
+                  </div>
+                  <div style={{ color: dffColors.mutedText, display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "4px" }}>
+                    <Clock size={14} /> Synced {formatUtcToIst(parcel.last_synced_at)}
+                    {isStale ? " (Stale — Reconciling)" : ""}
+                  </div>
                 </div>
               </div>
-              <div style={{ textAlign: "right", fontSize: "0.8125rem" }}>
-                <div style={{ fontWeight: 700, color: dffColors.sage, textTransform: "uppercase" }}>
-                  Status: {parcel.current_status.replace(/_/g, " ")}
-                </div>
-                <div style={{ color: dffColors.mutedText, display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "4px" }}>
-                  <Clock size={14} /> Synced {parcel.last_synced_at}
-                </div>
-              </div>
-            </div>
 
-            {parcel.events.length === 0 ? (
-              <p style={{ marginTop: "16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-                Order confirmed — awaiting warehouse packing, QC, and carrier handover scan.
-              </p>
-            ) : (
-              <ol style={{ listStyle: "none", padding: "16px 0 0", margin: 0, display: "flex", flexDirection: "column", gap: "14px" }}>
-                {[...parcel.events].reverse().map((ev) => (
-                  <li key={ev.provider_event_key} style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
-                    <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: "0.9375rem" }}>{ev.description}</div>
-                      <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                        {ev.occurred_at} • {ev.status.replace(/_/g, " ")}
+              {(isException || parcel.exception_resolution_note) && (
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px",
+                    borderRadius: "6px",
+                    backgroundColor: "#FFFBEB",
+                    border: "1px solid #D97706",
+                    color: "#92400E",
+                    fontSize: "0.875rem",
+                    display: "flex",
+                    gap: "8px",
+                    alignItems: "flex-start",
+                  }}
+                >
+                  <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: "2px" }} />
+                  <div>
+                    <strong>Carrier Exception / NDR Update:</strong>{" "}
+                    {parcel.exception_resolution_note ??
+                      "Our dispatch desk is coordinating with the carrier. Need urgent assistance?"}{" "}
+                    <Link href="/account" style={{ textDecoration: "underline", fontWeight: 700 }}>
+                      Open Support Ticket
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {parcel.events.length === 0 ? (
+                <p style={{ marginTop: "16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                  Order confirmed — awaiting warehouse packing, QC, and carrier handover scan.
+                </p>
+              ) : (
+                <ol style={{ listStyle: "none", padding: "16px 0 0", margin: 0, display: "flex", flexDirection: "column", gap: "14px" }}>
+                  {[...parcel.events].reverse().map((ev) => (
+                    <li key={ev.provider_event_key} style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
+                      <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: "0.9375rem" }}>{ev.description}</div>
+                        <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                          {formatUtcToIst(ev.occurred_at)} • {ev.status.replace(/_/g, " ")}
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            )}
+                    </li>
+                  ))}
+                </ol>
+              )}
 
-            <div
-              style={{
-                marginTop: "20px",
-                padding: "12px",
-                borderRadius: "6px",
-                backgroundColor: dffColors.ivory,
-                border: `1px solid ${dffColors.border}`,
-                fontSize: "0.8125rem",
-                color: dffColors.mutedText,
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <PackageCheck size={16} color={dffColors.brandNavy} />
-              Public tracking links redact full street address and phone numbers. GST invoice
-              download requires verified customer login or OTP.
-            </div>
-          </section>
-        ))}
+              <div
+                style={{
+                  marginTop: "20px",
+                  padding: "12px",
+                  borderRadius: "6px",
+                  backgroundColor: dffColors.ivory,
+                  border: `1px solid ${dffColors.border}`,
+                  fontSize: "0.8125rem",
+                  color: dffColors.mutedText,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  <PackageCheck size={16} color={dffColors.brandNavy} />
+                  Public tracking links redact full street address and phone numbers. GST invoice
+                  download requires verified OTP login.
+                </span>
+                <Link href="/account" style={{ fontWeight: 600, color: dffColors.brandNavy, textDecoration: "underline" }}>
+                  My Account &amp; Support
+                </Link>
+              </div>
+            </section>
+          );
+        })}
       </div>
     </main>
   );

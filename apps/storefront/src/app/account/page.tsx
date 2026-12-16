@@ -1,56 +1,786 @@
 "use client";
 
-import { useState } from "react";
-import { Award, Bell, Shield } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  Award,
+  Bell,
+  FileText,
+  Heart,
+  Link2,
+  LogOut,
+  MapPin,
+  Package,
+  Shield,
+  Ticket,
+  Trash2,
+  Truck,
+} from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
+import { CUSTOMER_SESSION_KEY, useCart } from "@/components/CartContext";
+import { getApiBaseUrl } from "@/lib/collections";
+import { SYNTHETIC_PRODUCTS } from "@/lib/catalogue";
+
+interface StoredSession {
+  token: string;
+  customer_id: string;
+  verified_mobile: string | null;
+  verified_email: string | null;
+}
+
+interface AccountProfilePayload {
+  customer: {
+    customer_id: string;
+    verified_mobile: string | null;
+    verified_email: string | null;
+    addresses: Array<{
+      id: string;
+      recipient_name: string;
+      phone: string;
+      pin_code: string;
+      city: string;
+      state: string;
+      line1: string;
+      is_default: boolean;
+    }>;
+    wishlist_variant_ids: string[];
+    consent: { whatsapp: boolean; sms: boolean; email: boolean; updated_at: string };
+    privacy_requests: Array<{
+      id: string;
+      request_type: string;
+      status: string;
+      note: string;
+      created_at: string;
+    }>;
+  };
+  orders: Array<{
+    order_id: string;
+    payment_method: string;
+    payment_status: string;
+    amount_paise: number;
+    tracking_token: string;
+    created_at: string;
+  }>;
+  invoices: Array<{
+    id: string;
+    invoice_number: string;
+    order_id: string;
+    issued_at: string;
+    snapshot: {
+      supply_type: string;
+      taxable_total_paise: number;
+      tax_total_paise: number;
+      grand_total_paise: number;
+    };
+  }>;
+  loyalty: {
+    balance_points: number;
+    entries: Array<{
+      id: string;
+      type: string;
+      delta_points: number;
+      reference_key: string;
+      created_at: string;
+    }>;
+  };
+  tickets: Array<{
+    ticket_id: string;
+    order_id: string;
+    category: string;
+    status: string;
+    subject: string;
+    resolution_note?: string | null;
+  }>;
+}
 
 export default function AccountPage() {
-  const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const { wishlistVariantIds, toggleWishlist, updateQuantity, openDrawer } = useCart();
+  const [session, setSession] = useState<StoredSession | null>(null);
+  const [profileData, setProfileData] = useState<AccountProfilePayload | null>(null);
+
+  // OTP Login state
+  const [loginChannel, setLoginChannel] = useState<"mobile" | "email">("mobile");
+  const [loginTarget, setLoginTarget] = useState("");
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [otpInput, setOtpInput] = useState("");
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  // Secondary identity link state (T10)
+  const [linkTarget, setLinkTarget] = useState("");
+  const [linkChallengeId, setLinkChallengeId] = useState<string | null>(null);
+  const [linkOtp, setLinkOtp] = useState("");
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
+
+  // New Address state
+  const [addrName, setAddrName] = useState("");
+  const [addrPin, setAddrPin] = useState("");
+  const [addrCity, setAddrCity] = useState("Jaipur");
+  const [addrLine, setAddrLine] = useState("");
+
+  // Support ticket state
+  const [ticketOrder, setTicketOrder] = useState("");
+  const [ticketCat, setTicketCat] = useState("delivery_delay");
+  const [ticketSubject, setTicketSubject] = useState("");
+
+  const loadProfile = useCallback(async (tok: string) => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/account/profile`, {
+        headers: { "x-dff-customer-session": tok },
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as AccountProfilePayload;
+      setProfileData(body);
+    } catch {
+      // Offline mode
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CUSTOMER_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as StoredSession;
+        if (parsed && parsed.token) {
+          setSession(parsed);
+          void loadProfile(parsed.token);
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [loadProfile]);
+
+  const handleRequestOtp = async () => {
+    setAuthNotice(null);
+    if (!loginTarget.trim()) {
+      setAuthNotice("Enter your 10-digit mobile number or email.");
+      return;
+    }
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: loginChannel, target: loginTarget.trim() }),
+      });
+      const data = (await res.json()) as {
+        challenge_id?: string;
+        sandbox_otp_preview?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.challenge_id) {
+        setAuthNotice(data.message ?? "Wait 60s before requesting another OTP.");
+        return;
+      }
+      setChallengeId(data.challenge_id);
+      if (data.sandbox_otp_preview) {
+        setOtpInput(data.sandbox_otp_preview);
+        setAuthNotice(`Sandbox OTP auto-filled (${data.sandbox_otp_preview}) — click Verify Sign-In.`);
+      } else {
+        setAuthNotice("Single-use 3-minute OTP sent.");
+      }
+    } catch {
+      setAuthNotice("Commerce API is unreachable right now.");
+    }
+  };
+
+  const handleVerifyOtp = async () => {
+    if (!challengeId || !otpInput.trim()) return;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/auth/otp/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge_id: challengeId, otp: otpInput.trim() }),
+      });
+      const data = (await res.json()) as {
+        customer_session_token?: string;
+        customer_session_id?: string;
+        customer?: {
+          customer_id: string;
+          verified_mobile: string | null;
+          verified_email: string | null;
+        };
+        message?: string;
+      };
+      if (!res.ok || !data.customer_session_token) {
+        setAuthNotice(data.message ?? "OTP verification failed.");
+        return;
+      }
+      const nextSession: StoredSession = {
+        token: data.customer_session_token,
+        customer_id: data.customer?.customer_id ?? data.customer_session_id ?? "cust_verified",
+        verified_mobile: data.customer?.verified_mobile ?? null,
+        verified_email: data.customer?.verified_email ?? null,
+      };
+      setSession(nextSession);
+      setChallengeId(null);
+      setOtpInput("");
+      try {
+        window.localStorage.setItem(CUSTOMER_SESSION_KEY, JSON.stringify(nextSession));
+      } catch {
+        // Ignore
+      }
+      void loadProfile(nextSession.token);
+    } catch {
+      setAuthNotice("Unable to verify OTP.");
+    }
+  };
+
+  const handleLogout = async () => {
+    if (session) {
+      await fetch(`${getApiBaseUrl()}/v1/auth/logout`, {
+        method: "POST",
+        headers: { "x-dff-customer-session": session.token },
+      }).catch(() => undefined);
+    }
+    try {
+      window.localStorage.removeItem(CUSTOMER_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
+    setSession(null);
+    setProfileData(null);
+  };
+
+  const handleRequestLinkOtp = async () => {
+    setLinkNotice(null);
+    if (!linkTarget.trim()) return;
+    const channel = linkTarget.includes("@") ? "email" : "mobile";
+    const res = await fetch(`${getApiBaseUrl()}/v1/auth/otp/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel, target: linkTarget.trim() }),
+    });
+    const data = (await res.json()) as {
+      challenge_id?: string;
+      sandbox_otp_preview?: string;
+      message?: string;
+    };
+    if (!res.ok || !data.challenge_id) {
+      setLinkNotice(data.message ?? "Cooldown active.");
+      return;
+    }
+    setLinkChallengeId(data.challenge_id);
+    if (data.sandbox_otp_preview) {
+      setLinkOtp(data.sandbox_otp_preview);
+      setLinkNotice(`Secondary OTP ready (${data.sandbox_otp_preview}) — click Confirm Link.`);
+    }
+  };
+
+  const handleConfirmLinkIdentity = async () => {
+    if (!session || !linkChallengeId) return;
+    const res = await fetch(`${getApiBaseUrl()}/v1/account/link-identity`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": session.token,
+      },
+      body: JSON.stringify({ challenge_id: linkChallengeId, otp: linkOtp }),
+    });
+    const body = (await res.json()) as { message?: string };
+    if (!res.ok) {
+      setLinkNotice(body.message ?? "Identity collision or invalid OTP.");
+      return;
+    }
+    setLinkChallengeId(null);
+    setLinkTarget("");
+    setLinkOtp("");
+    setLinkNotice("Secondary identity verified & linked safely.");
+    void loadProfile(session.token);
+  };
+
+  const handleSaveAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session) return;
+    await fetch(`${getApiBaseUrl()}/v1/account/addresses`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": session.token,
+      },
+      body: JSON.stringify({
+        recipient_name: addrName,
+        pin_code: addrPin,
+        city: addrCity,
+        state: "Rajasthan",
+        line1: addrLine,
+        is_default: true,
+      }),
+    });
+    setAddrName("");
+    setAddrPin("");
+    setAddrLine("");
+    void loadProfile(session.token);
+  };
+
+  const handleToggleConsent = async (
+    field: "whatsapp" | "sms" | "email",
+    nextVal: boolean,
+  ) => {
+    if (!session) return;
+    await fetch(`${getApiBaseUrl()}/v1/account/consent`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": session.token,
+      },
+      body: JSON.stringify({ [field]: nextVal }),
+    });
+    void loadProfile(session.token);
+  };
+
+  const handleCreateTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !ticketSubject.trim()) return;
+    await fetch(`${getApiBaseUrl()}/v1/account/tickets`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": session.token,
+      },
+      body: JSON.stringify({
+        order_id: ticketOrder.trim() || "GENERAL",
+        category: ticketCat,
+        subject: ticketSubject.trim(),
+      }),
+    });
+    setTicketSubject("");
+    void loadProfile(session.token);
+  };
+
+  const handlePrivacyRequest = async (type: "data_export" | "delete_personal_data") => {
+    if (!session) return;
+    await fetch(`${getApiBaseUrl()}/v1/account/privacy-requests`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": session.token,
+      },
+      body: JSON.stringify({ request_type: type }),
+    });
+    void loadProfile(session.token);
+  };
+
+  const wishlistItems = SYNTHETIC_PRODUCTS.flatMap((p) =>
+    p.variants
+      .filter((v) => wishlistVariantIds.includes(v.id))
+      .map((v) => ({ product: p, variant: v })),
+  );
 
   return (
     <StorefrontShell>
-      <main style={{ maxWidth: "960px", margin: "0 auto", padding: "24px 20px" }}>
-        <h1 style={{ margin: "0 0 8px", fontSize: "1.625rem" }}>My Account &amp; Privacy</h1>
+      <main style={{ maxWidth: "1160px", margin: "0 auto", padding: "24px 20px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "12px", marginBottom: "8px" }}>
+          <h1 style={{ margin: 0, fontSize: "1.625rem" }}>My Account &amp; Self-Service</h1>
+          {session && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                minHeight: "38px",
+                padding: "0 14px",
+                borderRadius: "6px",
+                border: `1px solid ${dffColors.border}`,
+                backgroundColor: dffColors.white,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <LogOut size={14} /> Revoke Session &amp; Sign Out
+            </button>
+          )}
+        </div>
         <p style={{ margin: "0 0 24px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Passwordless mobile/email OTP sign-in, order history, GST invoices, loyalty ledger, and
-          explicit consent controls (V1.3 Section 11).
+          Passwordless mobile/email OTP sign-in, verified identity linking, orders &amp; GST
+          invoices, loyalty ledger, wishlist, support tickets, and DPDP privacy controls (V1.3 Sec
+          04 &amp; 11).
         </p>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
-          <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
-              <Shield size={18} color={dffColors.brandNavy} /> Verified OTP Identity
+        {/* Sign-In Panel when unauthenticated */}
+        {!session ? (
+          <section
+            style={{
+              backgroundColor: dffColors.white,
+              border: `1px solid ${dffColors.border}`,
+              borderRadius: "8px",
+              padding: "24px",
+              marginBottom: "24px",
+              maxWidth: "540px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "10px" }}>
+              <Shield size={18} color={dffColors.brandNavy} /> Sign In with Single-Use OTP
             </div>
-            <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
-              3-minute single-use OTP via MSG91 or Email. New mobile/email linking requires
-              verifying both identities — zero unverified account merges.
-            </p>
-          </section>
+            <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                onClick={() => setLoginChannel("mobile")}
+                style={{
+                  flex: 1,
+                  minHeight: "38px",
+                  borderRadius: "6px",
+                  border: loginChannel === "mobile" ? `2px solid ${dffColors.brandNavy}` : `1px solid ${dffColors.border}`,
+                  backgroundColor: loginChannel === "mobile" ? dffColors.champagne : dffColors.white,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Mobile OTP (MSG91)
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginChannel("email")}
+                style={{
+                  flex: 1,
+                  minHeight: "38px",
+                  borderRadius: "6px",
+                  border: loginChannel === "email" ? `2px solid ${dffColors.brandNavy}` : `1px solid ${dffColors.border}`,
+                  backgroundColor: loginChannel === "email" ? dffColors.champagne : dffColors.white,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Email OTP
+              </button>
+            </div>
 
-          <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
-              <Award size={18} color={dffColors.brandGold} /> Loyalty Points Ledger
-            </div>
-            <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
-              Append-only earn, redeem, and return-reversal history linked to verified orders.
-            </p>
-          </section>
-
-          <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
-              <Bell size={18} color={dffColors.sage} /> Communication Consent
-            </div>
-            <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.875rem", cursor: "pointer" }}>
+            <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
               <input
-                type="checkbox"
-                checked={marketingOptIn}
-                onChange={(e) => setMarketingOptIn(e.target.checked)}
+                value={loginTarget}
+                onChange={(e) => setLoginTarget(e.target.value)}
+                placeholder={loginChannel === "mobile" ? "9829012345" : "you@example.com"}
+                style={{ flex: 1, minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
               />
-              Opt in to promotional WhatsApp / Email offers (never prechecked)
-            </label>
+              <button
+                type="button"
+                onClick={handleRequestOtp}
+                style={{ minHeight: "42px", padding: "0 16px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+              >
+                Request OTP
+              </button>
+            </div>
+
+            {challengeId && (
+              <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
+                <input
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="6-digit OTP"
+                  style={{ flex: 1, minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
+                <button
+                  type="button"
+                  onClick={handleVerifyOtp}
+                  style={{ minHeight: "42px", padding: "0 16px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 700, cursor: "pointer" }}
+                >
+                  Verify Sign-In
+                </button>
+              </div>
+            )}
+
+            {authNotice && (
+              <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.deepNavy }}>{authNotice}</p>
+            )}
           </section>
-        </div>
+        ) : (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "18px", marginBottom: "24px" }}>
+            {/* 1. Verified Identity & Secondary Linking (T10) */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <Link2 size={18} color={dffColors.brandNavy} /> Verified Identity ({session.customer_id})
+              </div>
+              <div style={{ fontSize: "0.8125rem", color: dffColors.deepNavy, marginBottom: "12px" }}>
+                <div>Mobile: <strong>{profileData?.customer.verified_mobile ?? session.verified_mobile ?? "Not linked"}</strong></div>
+                <div>Email: <strong>{profileData?.customer.verified_email ?? session.verified_email ?? "Not linked"}</strong></div>
+              </div>
+              <div style={{ display: "flex", gap: "6px", marginBottom: "6px" }}>
+                <input
+                  value={linkTarget}
+                  onChange={(e) => setLinkTarget(e.target.value)}
+                  placeholder="Link secondary mobile or email"
+                  style={{ flex: 1, minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}
+                />
+                <button type="button" onClick={handleRequestLinkOtp} style={{ minHeight: "36px", padding: "0 10px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>
+                  Verify New
+                </button>
+              </div>
+              {linkChallengeId && (
+                <div style={{ display: "flex", gap: "6px", marginBottom: "6px" }}>
+                  <input
+                    value={linkOtp}
+                    onChange={(e) => setLinkOtp(e.target.value)}
+                    placeholder="6-digit OTP"
+                    style={{ flex: 1, minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}
+                  />
+                  <button type="button" onClick={handleConfirmLinkIdentity} style={{ minHeight: "36px", padding: "0 10px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}>
+                    Confirm Link
+                  </button>
+                </div>
+              )}
+              {linkNotice && <div style={{ fontSize: "0.75rem", color: dffColors.deepNavy }}>{linkNotice}</div>}
+            </section>
+
+            {/* 2. Orders & Immutable GST Invoices */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <Package size={18} color={dffColors.brandNavy} /> Orders &amp; GST Invoices ({profileData?.orders.length ?? 0})
+              </div>
+              {!profileData || profileData.orders.length === 0 ? (
+                <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                  No verified orders on this account yet. Complete an order at{" "}
+                  <Link href="/checkout" style={{ textDecoration: "underline" }}>/checkout</Link> while signed in.
+                </p>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {profileData.orders.map((ord) => {
+                    const inv = profileData.invoices.find((i) => i.order_id === ord.order_id);
+                    return (
+                      <div key={ord.order_id} style={{ padding: "10px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
+                          <span>{ord.order_id}</span>
+                          <span>{formatPaiseToInr(ord.amount_paise)}</span>
+                        </div>
+                        <div style={{ color: dffColors.mutedText }}>
+                          {ord.payment_method.toUpperCase()} • {ord.payment_status}
+                        </div>
+                        {inv && (
+                          <div style={{ color: dffColors.sage, fontWeight: 600, marginTop: "4px" }}>
+                            <FileText size={12} style={{ verticalAlign: "middle" }} /> GST Invoice:{" "}
+                            <code>{inv.invoice_number}</code> (Tax: {formatPaiseToInr(inv.snapshot.tax_total_paise)})
+                          </div>
+                        )}
+                        <div style={{ marginTop: "6px" }}>
+                          <Link
+                            href={`/track?token=${encodeURIComponent(ord.tracking_token)}`}
+                            style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: 600, textDecoration: "underline" }}
+                          >
+                            <Truck size={12} /> Branded Parcel Timeline
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* 3. Loyalty Points Ledger */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <Award size={18} color={dffColors.brandGold} /> Loyalty Points Balance:{" "}
+                <span>{profileData?.loyalty.balance_points ?? 0} pts</span>
+              </div>
+              <p style={{ margin: "0 0 8px", fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                Append-only earn, redeem, and return-reversal ledger linked to verified orders.
+              </p>
+              {profileData && profileData.loyalty.entries.length > 0 && (
+                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8125rem" }}>
+                  {profileData.loyalty.entries.map((e) => (
+                    <li key={e.id}>
+                      <strong>{e.delta_points > 0 ? `+${e.delta_points}` : e.delta_points} pts</strong> ({e.type}) —{" "}
+                      <code>{e.reference_key}</code>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            {/* 4. Saved Delivery Addresses */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <MapPin size={18} color={dffColors.brandNavy} /> Saved Addresses ({profileData?.customer.addresses.length ?? 0})
+              </div>
+              {profileData?.customer.addresses.map((a) => (
+                <div key={a.id} style={{ fontSize: "0.8125rem", padding: "8px", borderRadius: "6px", backgroundColor: dffColors.ivory, marginBottom: "8px" }}>
+                  <strong>{a.recipient_name}</strong> — {a.line1}, {a.city} ({a.pin_code})
+                </div>
+              ))}
+              <form onSubmit={handleSaveAddress} style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 100px", gap: "6px" }}>
+                  <input required value={addrName} onChange={(e) => setAddrName(e.target.value)} placeholder="Recipient Name" style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                  <input required value={addrPin} onChange={(e) => setAddrPin(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="PIN 302001" style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: "6px" }}>
+                  <input required value={addrCity} onChange={(e) => setAddrCity(e.target.value)} placeholder="City" style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                  <input required value={addrLine} onChange={(e) => setAddrLine(e.target.value)} placeholder="House / Street" style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                </div>
+                <button type="submit" style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontSize: "0.8125rem", fontWeight: 600, cursor: "pointer" }}>
+                  Save Address
+                </button>
+              </form>
+            </section>
+
+            {/* 5. Order-Linked Support Tickets */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <Ticket size={18} color={dffColors.brandNavy} /> Support Tickets ({profileData?.tickets.length ?? 0})
+              </div>
+              {profileData?.tickets.map((t) => (
+                <div key={t.ticket_id} style={{ fontSize: "0.8125rem", padding: "8px", borderRadius: "6px", backgroundColor: dffColors.ivory, marginBottom: "8px" }}>
+                  <strong>{t.ticket_id}</strong> ({t.status}) — {t.subject}
+                </div>
+              ))}
+              <form onSubmit={handleCreateTicket} style={{ display: "grid", gap: "6px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                  <input value={ticketOrder} onChange={(e) => setTicketOrder(e.target.value)} placeholder="Order ID (optional)" style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                  <select value={ticketCat} onChange={(e) => setTicketCat(e.target.value)} style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}>
+                    <option value="delivery_delay">Delivery Delay</option>
+                    <option value="damaged_pack">Damaged Pack</option>
+                    <option value="refund">Refund Query</option>
+                    <option value="general">General</option>
+                  </select>
+                </div>
+                <input required value={ticketSubject} onChange={(e) => setTicketSubject(e.target.value)} placeholder="Describe how we can help..." style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+                <button type="submit" style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontSize: "0.8125rem", fontWeight: 600, cursor: "pointer" }}>
+                  Open Support Ticket
+                </button>
+              </form>
+            </section>
+
+            {/* 6. Consent & DPDP Privacy Controls */}
+            <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
+                <Bell size={18} color={dffColors.sage} /> Consent &amp; DPDP Privacy Requests
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.8125rem", marginBottom: "12px" }}>
+                {(["whatsapp", "sms", "email"] as const).map((ch) => (
+                  <label key={ch} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(profileData?.customer.consent[ch])}
+                      onChange={(e) => void handleToggleConsent(ch, e.target.checked)}
+                    />
+                    Promotional {ch.toUpperCase()} updates (never prechecked)
+                  </label>
+                ))}
+              </div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={() => void handlePrivacyRequest("data_export")}
+                  style={{ minHeight: "34px", padding: "4px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Request Data Export
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePrivacyRequest("delete_personal_data")}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "34px", padding: "4px 10px", borderRadius: "6px", border: "1px solid #DC2626", backgroundColor: "#FEF2F2", color: "#991B1B", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  <Trash2 size={12} /> Request Personal Data Erasure
+                </button>
+              </div>
+              {profileData?.customer.privacy_requests.map((pr) => (
+                <div key={pr.id} style={{ marginTop: "8px", fontSize: "0.75rem", color: dffColors.mutedText }}>
+                  <strong>{pr.id}:</strong> {pr.note}
+                </div>
+              ))}
+            </section>
+          </div>
+        )}
+
+        {/* Saved Wishlist Packs (Works for both guest & signed-in shoppers) */}
+        <section
+          style={{
+            backgroundColor: dffColors.white,
+            border: `1px solid ${dffColors.border}`,
+            borderRadius: "8px",
+            padding: "20px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "10px" }}>
+            <Heart size={18} color={dffColors.brandNavy} /> Saved Wishlist Packs ({wishlistItems.length})
+          </div>
+          {wishlistItems.length === 0 ? (
+            <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
+              No packs saved in your wishlist yet. Click &ldquo;Save&rdquo; on any product page or
+              &ldquo;Save for Later&rdquo; in your cart.
+            </p>
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "12px" }}>
+              {wishlistItems.map(({ product, variant }) => (
+                <div
+                  key={variant.id}
+                  style={{
+                    padding: "12px",
+                    borderRadius: "6px",
+                    backgroundColor: dffColors.ivory,
+                    border: `1px solid ${dffColors.border}`,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div>
+                    <Link href={`/products/${product.slug}`} style={{ fontWeight: 700 }}>
+                      {product.name} ({variant.label})
+                    </Link>
+                    <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                      {formatPaiseToInr(variant.pricePaise)} • SKU {variant.sku}
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      disabled={variant.availableQty <= 0}
+                      onClick={() => {
+                        updateQuantity(
+                          {
+                            productId: product.id,
+                            productSlug: product.slug,
+                            productName: product.name,
+                            variantId: variant.id,
+                            sku: variant.sku,
+                            packLabel: variant.label,
+                            netWeightG: variant.netWeightG,
+                            grossWeightG: variant.grossWeightG,
+                            mrpPaise: variant.mrpPaise,
+                            unitPricePaise: variant.pricePaise,
+                          },
+                          1,
+                        );
+                        toggleWishlist(variant.id);
+                        openDrawer();
+                      }}
+                      style={{
+                        flex: 1,
+                        minHeight: "36px",
+                        borderRadius: "6px",
+                        border: "none",
+                        backgroundColor: dffColors.brandNavy,
+                        color: dffColors.white,
+                        fontSize: "0.8125rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Move to Cart
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleWishlist(variant.id)}
+                      style={{
+                        minHeight: "36px",
+                        padding: "0 10px",
+                        borderRadius: "6px",
+                        border: `1px solid ${dffColors.border}`,
+                        backgroundColor: dffColors.white,
+                        fontSize: "0.8125rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
     </StorefrontShell>
   );

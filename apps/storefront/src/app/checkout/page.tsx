@@ -5,10 +5,13 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  CreditCard,
+  FileText,
   Loader2,
   Lock,
   PackageCheck,
   RefreshCw,
+  ShieldCheck,
   Truck,
   XCircle,
 } from "lucide-react";
@@ -16,7 +19,7 @@ import { dffColors } from "@dff/design-tokens";
 import { IndianPhoneSchema, IndianPinSchema, formatPaiseToInr } from "@dff/validation";
 import type { CheckoutQuoteDto, ServiceabilityStatus } from "@dff/contracts";
 import { StorefrontShell } from "@/components/StorefrontShell";
-import { useCart } from "@/components/CartContext";
+import { CUSTOMER_SESSION_KEY, useCart } from "@/components/CartContext";
 import { getApiBaseUrl } from "@/lib/collections";
 
 interface QuoteView {
@@ -29,6 +32,13 @@ interface QuoteView {
   policyVersion: number;
   message: string;
   source: "live_api" | "local_fallback";
+}
+
+interface PendingPrepaidAttempt {
+  attemptId: string;
+  razorpayOrderId: string;
+  amountPaise: number;
+  ownerId: string;
 }
 
 interface ConfirmedOrderSummary {
@@ -45,6 +55,7 @@ const LAST_ORDER_KEY = "dff_last_order_v1";
 function fallbackQuote(
   pin: string,
   subtotalPaise: number,
+  freeShippingCoupon: boolean,
   paymentPref: "prepaid" | "cod",
 ): QuoteView {
   if (pin === "302099") {
@@ -75,7 +86,7 @@ function fallbackQuote(
       source: "local_fallback",
     };
   }
-  const freeShipping = subtotalPaise >= 99900;
+  const freeShipping = freeShippingCoupon || subtotalPaise >= 99900;
   const shippingPaise = freeShipping ? 0 : 6500;
   const codAllowed = !pin.startsWith("7");
   const codFeePaise = paymentPref === "cod" && codAllowed ? 4000 : 0;
@@ -88,7 +99,7 @@ function fallbackQuote(
     codFeePaise,
     policyVersion: 3,
     message: freeShipping
-      ? "Serviceable via enabled DFF courier • Free shipping unlocked (₹999+)"
+      ? "Serviceable via enabled DFF courier • Free shipping unlocked"
       : "Serviceable via enabled DFF courier",
     source: "local_fallback",
   };
@@ -99,6 +110,7 @@ async function fetchCheckoutQuote(params: {
   stateName: string;
   subtotalPaise: number;
   discountPaise: number;
+  freeShippingCoupon: boolean;
   grossWeightG: number;
   cartVersion: number;
   items: Array<{ variant_id: string; quantity: number }>;
@@ -121,6 +133,7 @@ async function fetchCheckoutQuote(params: {
           location_id: "loc_jaipur_hq",
           subtotal_paise: params.subtotalPaise,
           discount_paise: params.discountPaise,
+          free_shipping_coupon: params.freeShippingCoupon,
           gross_weight_g: Math.max(100, params.grossWeightG),
           items: params.items,
         },
@@ -154,6 +167,7 @@ async function fetchCheckoutQuote(params: {
     return fallbackQuote(
       params.pin,
       Math.max(0, params.subtotalPaise - params.discountPaise),
+      params.freeShippingCoupon,
       params.paymentPref,
     );
   }
@@ -162,6 +176,12 @@ async function fetchCheckoutQuote(params: {
 export default function CheckoutPage() {
   const { cart, totals, clearCart } = useCart();
   const [checkoutMode, setCheckoutMode] = useState<"guest" | "otp">("guest");
+  const [verifiedCustomerId, setVerifiedCustomerId] = useState<string | null>(null);
+  const [otpTarget, setOtpTarget] = useState("");
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpHint, setOtpHint] = useState<string | null>(null);
+
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [pinCode, setPinCode] = useState("");
@@ -175,9 +195,31 @@ export default function CheckoutPage() {
   const [retryCounter, setRetryCounter] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [pendingPrepaid, setPendingPrepaid] = useState<PendingPrepaidAttempt | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSummary | null>(null);
 
   const latestRequestId = useRef(0);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CUSTOMER_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          customer_id?: string;
+          verified_mobile?: string | null;
+        };
+        if (parsed.customer_id) {
+          setVerifiedCustomerId(parsed.customer_id);
+          setCheckoutMode("otp");
+          if (parsed.verified_mobile && parsed.verified_mobile.length === 10) {
+            setPhone(parsed.verified_mobile);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, []);
 
   useEffect(() => {
     const parsedPin = IndianPinSchema.safeParse(pinCode);
@@ -196,6 +238,7 @@ export default function CheckoutPage() {
         stateName,
         subtotalPaise: totals.subtotalPaise,
         discountPaise: totals.couponDiscountPaise,
+        freeShippingCoupon: totals.freeShippingCoupon,
         grossWeightG: totals.grossWeightG,
         cartVersion: cart.version,
         items: cart.lines.map((l) => ({ variant_id: l.variantId, quantity: l.quantity })),
@@ -216,12 +259,92 @@ export default function CheckoutPage() {
     stateName,
     totals.subtotalPaise,
     totals.couponDiscountPaise,
+    totals.freeShippingCoupon,
     totals.grossWeightG,
     cart.version,
     cart.lines,
     paymentMethod,
     retryCounter,
   ]);
+
+  const handleRequestCheckoutOtp = async () => {
+    const target = otpTarget.trim() || phone.trim();
+    if (!target) {
+      setOtpHint("Enter a 10-digit mobile number or email first.");
+      return;
+    }
+    const channel = target.includes("@") ? "email" : "mobile";
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, target }),
+      });
+      const body = (await res.json()) as {
+        challenge_id?: string;
+        sandbox_otp_preview?: string;
+        message?: string;
+      };
+      if (!res.ok || !body.challenge_id) {
+        setOtpHint(body.message ?? "Please wait 60s before requesting another OTP.");
+        return;
+      }
+      setOtpChallengeId(body.challenge_id);
+      if (body.sandbox_otp_preview) {
+        setOtpCode(body.sandbox_otp_preview);
+        setOtpHint(`Sandbox OTP auto-filled (${body.sandbox_otp_preview}) — click Verify.`);
+      } else {
+        setOtpHint("6-digit single-use OTP sent (valid for 3 minutes).");
+      }
+    } catch {
+      setOtpHint("API offline locally — you can proceed with Guest Checkout.");
+    }
+  };
+
+  const handleVerifyCheckoutOtp = async () => {
+    if (!otpChallengeId || !otpCode.trim()) return;
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/v1/auth/otp/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge_id: otpChallengeId, otp: otpCode.trim() }),
+      });
+      const body = (await res.json()) as {
+        customer_session_id?: string;
+        customer_session_token?: string;
+        customer?: { customer_id: string; verified_mobile: string | null; verified_email: string | null };
+        message?: string;
+      };
+      if (!res.ok) {
+        setOtpHint(body.message ?? "Invalid or expired OTP.");
+        return;
+      }
+      const cid = body.customer?.customer_id ?? body.customer_session_id ?? null;
+      setVerifiedCustomerId(cid);
+      if (body.customer?.verified_mobile && !phone) {
+        setPhone(body.customer.verified_mobile);
+      }
+      if (body.customer_session_token && cid) {
+        try {
+          window.localStorage.setItem(
+            CUSTOMER_SESSION_KEY,
+            JSON.stringify({
+              token: body.customer_session_token,
+              customer_id: cid,
+              verified_mobile: body.customer?.verified_mobile ?? null,
+              verified_email: body.customer?.verified_email ?? null,
+            }),
+          );
+        } catch {
+          // Ignore storage error
+        }
+      }
+      setOtpHint(`Verified identity active (${cid}). Orders & loyalty points will link automatically.`);
+      setOtpChallengeId(null);
+    } catch {
+      setOtpHint("Could not verify OTP right now.");
+    }
+  };
 
   const phoneValid = IndianPhoneSchema.safeParse(phone).success;
   const canPay =
@@ -237,22 +360,43 @@ export default function CheckoutPage() {
     totals.estimatedTotalPaise +
     (quote?.status === "serviceable" ? quote.shippingPaise + quote.codFeePaise : 0);
 
+  const persistConfirmedOrderAndClear = (summary: ConfirmedOrderSummary) => {
+    try {
+      window.localStorage.setItem(
+        LAST_ORDER_KEY,
+        JSON.stringify({
+          orderId: summary.orderId,
+          trackingToken: summary.trackingToken,
+          items: cart.lines.map((l) => ({
+            productSlug: l.productSlug,
+            productName: l.productName,
+            packLabel: l.packLabel,
+          })),
+        }),
+      );
+    } catch {
+      // Ignore storage write errors
+    }
+    setPendingPrepaid(null);
+    setConfirmedOrder(summary);
+    clearCart();
+  };
+
   const handleCompleteCheckout = async () => {
     if (!canPay || !quote) return;
     setSubmitting(true);
     setSubmitError(null);
 
-    const idempotencyKey = `idem_${cart.version}_${quote.quoteId.slice(0, 12)}_${Date.now()}`;
+    const ownerId = verifiedCustomerId ?? phone;
+    const idempotencyKey = `idem_${cart.version}_${quote.quoteId.slice(0, 12)}_${paymentMethod}`;
 
     try {
-      let summary: ConfirmedOrderSummary;
-
       if (quote.source === "live_api") {
         const res = await fetch(`${getApiBaseUrl()}/v1/checkout/attempt`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "x-dff-cart-owner": phone,
+            "x-dff-cart-owner": ownerId,
           },
           body: JSON.stringify({
             quote_id: quote.quoteId,
@@ -267,55 +411,111 @@ export default function CheckoutPage() {
           throw new Error(errBody.message ?? "Unable to confirm checkout attempt.");
         }
         const data = (await res.json()) as {
-          attempt: { attempt_id: string; payment_status: string; amount_paise: number };
+          attempt: {
+            attempt_id: string;
+            payment_status: string;
+            amount_paise: number;
+            razorpay_order_id: string | null;
+          };
           order: { order_id: string; tracking_token: string } | null;
         };
 
-        summary = {
-          orderId: data.order?.order_id ?? `DFF-PENDING-${data.attempt.attempt_id.slice(0, 6).toUpperCase()}`,
+        if (paymentMethod === "prepaid" && data.attempt.razorpay_order_id) {
+          // Open Hosted Razorpay Sandbox Modal before confirming order (V1.3 Sec 08 — browser click alone is never authority!)
+          setPendingPrepaid({
+            attemptId: data.attempt.attempt_id,
+            razorpayOrderId: data.attempt.razorpay_order_id,
+            amountPaise: data.attempt.amount_paise,
+            ownerId,
+          });
+          return;
+        }
+
+        persistConfirmedOrderAndClear({
+          orderId:
+            data.order?.order_id ??
+            `DFF-COD-${data.attempt.attempt_id.slice(0, 6).toUpperCase()}`,
           paymentMethod,
-          paymentStatus:
-            paymentMethod === "cod"
-              ? "COD Confirmed (Due on Delivery)"
-              : "Razorpay Order Created — Awaiting Hosted Verification",
+          paymentStatus: "COD Confirmed (Due on Delivery)",
           totalPaise: data.attempt.amount_paise,
           etaRange: quote.etaRange,
           trackingToken: data.order?.tracking_token ?? null,
-        };
+        });
       } else {
-        summary = {
+        persistConfirmedOrderAndClear({
           orderId: `DFF-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`,
           paymentMethod,
           paymentStatus:
             paymentMethod === "cod"
               ? "COD Confirmed (Due on Delivery)"
-              : "Prepaid Verified (Sandbox Preview)",
+              : "Prepaid Verified (Offline Fallback)",
           totalPaise: finalTotalPaise,
           etaRange: quote.etaRange,
           trackingToken: null,
-        };
+        });
       }
-
-      try {
-        window.localStorage.setItem(
-          LAST_ORDER_KEY,
-          JSON.stringify({
-            orderId: summary.orderId,
-            items: cart.lines.map((l) => ({
-              productSlug: l.productSlug,
-              productName: l.productName,
-              packLabel: l.packLabel,
-            })),
-          }),
-        );
-      } catch {
-        // Ignore storage write errors
-      }
-
-      setConfirmedOrder(summary);
-      clearCart();
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : "Checkout failed. Please retry.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCompleteRazorpayHostedSandbox = async () => {
+    if (!pendingPrepaid || !quote) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const signRes = await fetch(`${getApiBaseUrl()}/v1/payments/sandbox-sign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attempt_id: pendingPrepaid.attemptId }),
+      });
+      if (!signRes.ok) {
+        throw new Error("Sandbox callback signature helper unavailable.");
+      }
+      const signed = (await signRes.json()) as {
+        razorpay_payment_id: string;
+        razorpay_signature: string;
+        amount_paise: number;
+        currency: string;
+      };
+
+      const verifyRes = await fetch(`${getApiBaseUrl()}/v1/payments/verify`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-dff-cart-owner": pendingPrepaid.ownerId,
+        },
+        body: JSON.stringify({
+          attempt_id: pendingPrepaid.attemptId,
+          razorpay_payment_id: signed.razorpay_payment_id,
+          razorpay_signature: signed.razorpay_signature,
+          provider_captured_amount_paise: signed.amount_paise,
+          provider_currency: signed.currency,
+        }),
+      });
+      if (!verifyRes.ok) {
+        const errBody = (await verifyRes.json()) as { message?: string };
+        throw new Error(errBody.message ?? "Payment signature/amount verification failed.");
+      }
+      const verified = (await verifyRes.json()) as {
+        status: string;
+        order: { order_id: string; tracking_token: string } | null;
+      };
+      persistConfirmedOrderAndClear({
+        orderId: verified.order?.order_id ?? `DFF-VERIFIED-${pendingPrepaid.attemptId.slice(0, 6)}`,
+        paymentMethod: "prepaid",
+        paymentStatus:
+          verified.status === "confirmed"
+            ? "Razorpay Captured & Server-Verified"
+            : "Captured — Queued for Reservation Recovery",
+        totalPaise: pendingPrepaid.amountPaise,
+        etaRange: quote.etaRange,
+        trackingToken: verified.order?.tracking_token ?? null,
+      });
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Payment verification failed.");
     } finally {
       setSubmitting(false);
     }
@@ -336,7 +536,7 @@ export default function CheckoutPage() {
             <div style={{ display: "flex", alignItems: "center", gap: "10px", color: dffColors.sage }}>
               <PackageCheck size={28} />
               <h1 style={{ margin: 0, fontSize: "1.5rem", color: dffColors.brandNavy }}>
-                Order Recorded — {confirmedOrder.orderId}
+                Order Confirmed — {confirmedOrder.orderId}
               </h1>
             </div>
             <p style={{ margin: "12px 0 18px", fontSize: "0.9375rem", color: dffColors.deepNavy }}>
@@ -364,6 +564,23 @@ export default function CheckoutPage() {
                 }}
               >
                 <Truck size={16} /> Open Branded Tracking
+              </Link>
+              <Link
+                href="/account"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  minHeight: "44px",
+                  padding: "0 18px",
+                  borderRadius: "6px",
+                  border: `1px solid ${dffColors.brandNavy}`,
+                  backgroundColor: dffColors.champagne,
+                  color: dffColors.brandNavy,
+                  fontWeight: 600,
+                }}
+              >
+                <FileText size={16} /> View Order &amp; GST Invoice
               </Link>
               <Link
                 href="/"
@@ -396,6 +613,81 @@ export default function CheckoutPage() {
           serviceability — no separate Check button (ADR-0002). Test PINs: <code>302001</code>{" "}
           (serviceable), <code>302099</code> (unserviceable), <code>999999</code> (API timeout).
         </p>
+
+        {/* Hosted Razorpay Sandbox Payment Modal (V1.3 Section 08 / T07) */}
+        {pendingPrepaid && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Razorpay Hosted Payment Verification"
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 60,
+              backgroundColor: "rgba(2, 5, 21, 0.6)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "20px",
+            }}
+          >
+            <div
+              style={{
+                width: "100%",
+                maxWidth: "480px",
+                backgroundColor: dffColors.white,
+                borderRadius: "8px",
+                border: `1px solid ${dffColors.border}`,
+                padding: "24px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+                <CreditCard size={20} color={dffColors.brandNavy} />
+                <strong style={{ fontSize: "1.125rem" }}>Razorpay Hosted Checkout (Sandbox)</strong>
+              </div>
+              <p style={{ margin: "0 0 12px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                Stock reserved with TTL for server order <code>{pendingPrepaid.razorpayOrderId}</code>.
+                No card details ever touch DFF servers — confirmation requires HMAC-SHA256 callback
+                &amp; capture amount verification via <code>/v1/payments/verify</code>.
+              </p>
+              <div style={{ padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, marginBottom: "16px", fontSize: "0.875rem" }}>
+                Payable Amount: <strong>{formatPaiseToInr(pendingPrepaid.amountPaise)} (INR)</strong>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleCompleteRazorpayHostedSandbox}
+                  style={{
+                    minHeight: "44px",
+                    borderRadius: "6px",
+                    border: "none",
+                    backgroundColor: dffColors.brandNavy,
+                    color: dffColors.white,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {submitting ? "Verifying Capture Signature..." : "Authorize & Verify Payment (UPI / Card)"}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setPendingPrepaid(null)}
+                  style={{
+                    minHeight: "40px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.white,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancel / Choose Another Method
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {cart.lines.length === 0 ? (
           <div
@@ -434,7 +726,7 @@ export default function CheckoutPage() {
             }}
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-              {/* 1. Guest vs Optional OTP */}
+              {/* 1. Guest vs Optional Live OTP */}
               <section
                 style={{
                   backgroundColor: dffColors.white,
@@ -443,7 +735,7 @@ export default function CheckoutPage() {
                   padding: "20px",
                 }}
               >
-                <h2 style={{ margin: "0 0 12px", fontSize: "1.0625rem" }}>1. Contact</h2>
+                <h2 style={{ margin: "0 0 12px", fontSize: "1.0625rem" }}>1. Contact &amp; Identity</h2>
                 <div style={{ display: "flex", gap: "10px", marginBottom: "14px" }}>
                   <button
                     type="button"
@@ -484,11 +776,56 @@ export default function CheckoutPage() {
                     Mobile / Email OTP (Optional)
                   </button>
                 </div>
-                <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                  {checkoutMode === "guest"
-                    ? "No account required. We collect only contact details needed for order & parcel updates."
-                    : "Single-use 3-minute OTP via MSG91 or Email (/v1/auth/otp/request) with 60s resend cooldown."}
-                </p>
+
+                {checkoutMode === "guest" ? (
+                  <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                    No account required. We collect only contact details needed for order &amp;
+                    parcel updates.
+                  </p>
+                ) : verifiedCustomerId ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8125rem", color: dffColors.sage, fontWeight: 600 }}>
+                    <ShieldCheck size={16} /> Signed in via verified OTP ({verifiedCustomerId}) —
+                    loyalty points &amp; GST invoices will link to My Account.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <input
+                        value={otpTarget}
+                        onChange={(e) => setOtpTarget(e.target.value)}
+                        placeholder="10-digit mobile or email"
+                        style={{ flex: 1, minWidth: "180px", minHeight: "40px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRequestCheckoutOtp}
+                        style={{ minHeight: "40px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+                      >
+                        Send OTP
+                      </button>
+                    </div>
+                    {otpChallengeId && (
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <input
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                          placeholder="6-digit OTP"
+                          style={{ flex: 1, minHeight: "40px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleVerifyCheckoutOtp}
+                          style={{ minHeight: "40px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+                        >
+                          Verify OTP
+                        </button>
+                      </div>
+                    )}
+                    {otpHint && (
+                      <div style={{ fontSize: "0.75rem", color: dffColors.deepNavy }}>{otpHint}</div>
+                    )}
+                  </div>
+                )}
               </section>
 
               {/* 2. Delivery Address + Automatic PIN Check */}
@@ -802,15 +1139,18 @@ export default function CheckoutPage() {
                     marginTop: "6px",
                   }}
                 >
-                  <span>Total (Incl. GST)</span>
+                  <span>Total Payable</span>
                   <span>{formatPaiseToInr(finalTotalPaise)}</span>
                 </div>
               </div>
 
               {submitError && (
-                <div role="alert" style={{ marginTop: "12px", fontSize: "0.8125rem", color: "#B91C1C" }}>
+                <p
+                  role="alert"
+                  style={{ margin: "12px 0 0", fontSize: "0.8125rem", color: "#B91C1C" }}
+                >
                   {submitError}
-                </div>
+                </p>
               )}
 
               <button
@@ -818,7 +1158,7 @@ export default function CheckoutPage() {
                 disabled={!canPay}
                 onClick={handleCompleteCheckout}
                 style={{
-                  marginTop: "16px",
+                  marginTop: "18px",
                   width: "100%",
                   minHeight: "48px",
                   borderRadius: "6px",
@@ -826,21 +1166,24 @@ export default function CheckoutPage() {
                   backgroundColor: canPay ? dffColors.brandNavy : dffColors.border,
                   color: canPay ? dffColors.white : dffColors.mutedText,
                   fontWeight: 700,
+                  fontSize: "0.9375rem",
+                  cursor: canPay ? "pointer" : "not-allowed",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
                   gap: "8px",
-                  cursor: canPay ? "pointer" : "not-allowed",
                 }}
               >
                 <Lock size={16} />
                 {submitting
-                  ? "Confirming..."
-                  : canPay
-                    ? paymentMethod === "prepaid"
-                      ? `Pay ${formatPaiseToInr(finalTotalPaise)} via Razorpay`
-                      : `Place COD Order (${formatPaiseToInr(finalTotalPaise)})`
-                    : "Verify Address, Mobile & Serviceable PIN"}
+                  ? "Reserving Stock & Verifying..."
+                  : !quote
+                    ? "Enter 6-Digit PIN to Unlock Payment"
+                    : quote.status !== "serviceable"
+                      ? "Payment Blocked Until Address Verified"
+                      : paymentMethod === "cod"
+                        ? `Confirm COD Order (${formatPaiseToInr(finalTotalPaise)})`
+                        : `Proceed to Razorpay (${formatPaiseToInr(finalTotalPaise)})`}
               </button>
             </aside>
           </div>

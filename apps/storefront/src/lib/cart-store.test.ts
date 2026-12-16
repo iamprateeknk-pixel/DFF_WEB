@@ -71,5 +71,9 @@ describe("Storefront Cart Invariants (V3-01 / V3-02 / C06)", () => {
     const totals = calculateCartTotals(applied.next);
     expect(totals.couponDiscountPaise).toBe(25000);
     expect(totals.estimatedTotalPaise).toBe(300000);
+
+    const freeship = applyCouponCode(cart, "FREESHIP");
+    expect(freeship.error).toBeNull();
+    expect(calculateCartTotals(freeship.next).freeShippingCoupon).toBe(true);
   });
 });
