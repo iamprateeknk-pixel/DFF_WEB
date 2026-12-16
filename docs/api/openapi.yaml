@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: DFFCommerce OS Internal REST Facade
-  version: 0.1.0
+  version: 1.3.0
   description: >
-    Versioned internal REST API facade for Dry Fruit Farm (Chirasvi Retail Pvt. Ltd.).
-    All monetary fields are integer paise. Timestamps are UTC ISO-8601.
+    Complete versioned internal REST API facade for Dry Fruit Farm (Chirasvi Retail Pvt. Ltd.)
+    aligned with Master Engineering Specification V1.3.
+    All monetary fields are integer paise. Timestamps are UTC ISO-8601 (displayed in IST).
     PIN serviceability is restricted exclusively to checkout address entry.
 servers:
   - url: http://localhost:9000
@@ -14,12 +15,12 @@ components:
   securitySchemes:
     customerSession:
       type: apiKey
-      in: cookie
-      name: dff_customer_session
+      in: header
+      name: x-dff-customer-session
     staffSession:
       type: apiKey
-      in: cookie
-      name: dff_staff_session
+      in: header
+      name: x-dff-staff-token
 
   schemas:
     ErrorEnvelope:
@@ -45,30 +46,6 @@ components:
             properties:
               field: { type: string }
               message: { type: string }
-
-    AddressInput:
-      type: object
-      required: [recipient_name, phone, pin_code, city, state, line1]
-      properties:
-        recipient_name: { type: string, minLength: 2, maxLength: 120 }
-        phone: { type: string, pattern: "^[6-9][0-9]{9}$" }
-        pin_code: { type: string, pattern: "^[1-9][0-9]{5}$" }
-        city: { type: string, minLength: 2, maxLength: 80 }
-        state: { type: string, minLength: 2, maxLength: 80 }
-        line1: { type: string, minLength: 3, maxLength: 200 }
-        line2: { type: string, maxLength: 200 }
-        landmark: { type: string, maxLength: 120 }
-
-    CheckoutQuoteRequest:
-      type: object
-      required: [cart_id, cart_version, address, payment_preference]
-      properties:
-        cart_id: { type: string }
-        cart_version: { type: integer, minimum: 1 }
-        address: { $ref: "#/components/schemas/AddressInput" }
-        payment_preference:
-          type: string
-          enum: [prepaid, cod]
 
     CheckoutQuoteResponse:
       type: object
@@ -110,25 +87,6 @@ components:
             tax_paise: { type: integer, minimum: 0 }
             total_paise: { type: integer, minimum: 0 }
 
-    CheckoutAttemptRequest:
-      type: object
-      required: [quote_id, idempotency_key, payment_method]
-      properties:
-        quote_id: { type: string, format: uuid }
-        idempotency_key: { type: string, minLength: 16, maxLength: 128 }
-        payment_method:
-          type: string
-          enum: [prepaid, cod]
-
-    PaymentVerifyRequest:
-      type: object
-      required: [attempt_id, razorpay_order_id, razorpay_payment_id, razorpay_signature]
-      properties:
-        attempt_id: { type: string, format: uuid }
-        razorpay_order_id: { type: string }
-        razorpay_payment_id: { type: string }
-        razorpay_signature: { type: string }
-
     CourierPolicyPatchRequest:
       type: object
       required: [expected_version, enabled, priority]
@@ -152,185 +110,184 @@ paths:
     get:
       summary: Liveness probe
       responses:
-        "200":
-          description: Service is alive
+        "200": { description: Service is alive }
   /ready:
     get:
-      summary: Readiness probe (PostgreSQL and Redis connectivity)
+      summary: Readiness probe
       responses:
-        "200":
-          description: Service is ready
-        "503":
-          description: Dependency unavailable
+        "200": { description: Service is ready }
+        "503": { description: Dependency unavailable }
+
+  # Public Catalogue, Search, SEO, Reviews & CMS (Zero PIN Gate — T01)
+  /v1/categories:
+    get:
+      summary: List visible product categories (no PIN required)
+      responses:
+        "200": { description: Visible categories }
   /v1/products:
     get:
-      summary: List published products (no PIN required)
+      summary: List published products with variant ATP stock (no PIN required)
       parameters:
-        - name: cursor
-          in: query
-          schema: { type: string }
         - name: category
           in: query
           schema: { type: string }
       responses:
-        "200":
-          description: Published product list
-  /v1/search:
-    get:
-      summary: Search published catalogue with English/Hindi/Hinglish aliases (no PIN required)
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema: { type: string, minLength: 1, maxLength: 120 }
-      responses:
-        "200":
-          description: Search results
-  /v1/carts:
-    post:
-      summary: Create owned anonymous or authenticated cart
-      responses:
-        "201":
-          description: Cart created
-  /v1/carts/{id}:
-    patch:
-      summary: Update owned cart line quantities with optimistic version check
-      security: [{ customerSession: [] }]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Updated server-calculated cart
-        "409":
-          description: Cart version conflict
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-  /v1/carts/{id}/offers:
-    get:
-      summary: List eligible public/scoped offers for cart
-      security: [{ customerSession: [] }]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Eligible offers
-  /v1/carts/{id}/coupons:
-    post:
-      summary: Apply coupon code to cart (server-authoritative)
-      security: [{ customerSession: [] }]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Coupon applied
-        "422":
-          description: Coupon ineligible
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-  /v1/checkout/quote:
-    post:
-      summary: Automatic checkout address PIN serviceability & fee quote
-      security: [{ customerSession: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/CheckoutQuoteRequest" }
-      responses:
-        "200":
-          description: Delivery quote (serviceable, unserviceable, or unknown)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/CheckoutQuoteResponse" }
-        "409":
-          description: Cart version mismatch
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-  /v1/checkout/attempt:
-    post:
-      summary: Revalidate quote, reserve stock, and create payment or COD attempt
-      security: [{ customerSession: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/CheckoutAttemptRequest" }
-      responses:
-        "201":
-          description: Checkout attempt created
-        "409":
-          description: Quote expired, stock insufficient, or price changed
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-  /v1/payments/verify:
-    post:
-      summary: Server-side Razorpay signature & capture verification
-      security: [{ customerSession: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/PaymentVerifyRequest" }
-      responses:
-        "200":
-          description: Payment verified, pending, or failed
-  /v1/orders/{id}:
-    get:
-      summary: Get owned customer order details and permitted document references
-      security: [{ customerSession: [] }]
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Order detail
-        "403":
-          description: Forbidden
-  /v1/tracking/{token}:
-    get:
-      summary: Scoped redacted DFF-branded parcel tracking timeline (no-store)
-      parameters:
-        - name: token
-          in: path
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          description: Redacted verified tracking timeline
-        "404":
-          description: Invalid or expired tracking token
+        "200": { description: Published product list }
   /v1/products/{slug}:
     get:
-      summary: Get single published product with food disclosures (no PIN required)
+      summary: Get single published product with food & nutrition disclosures (no PIN required)
       parameters:
         - name: slug
           in: path
           required: true
           schema: { type: string }
       responses:
-        "200":
-          description: Published product detail
-        "404":
-          description: Product not found
+        "200": { description: Published product detail }
+        "404": { description: Product not found }
+  /v1/products/{slug}/reviews:
+    get:
+      summary: List purchase-linked approved reviews and moderation policy
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Purchase-linked reviews }
+    post:
+      summary: Submit review strictly linked to a verified DFF order ID
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Verified review published }
+        "422": { description: Unverified order ID or duplicate review }
+  /v1/search:
+    get:
+      summary: Weighted typo-tolerant search with English/Hindi/Hinglish aliases and exact SKU boost
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Search results }
+  /v1/promotions/public:
+    get:
+      summary: List active in-schedule public offers filtered by placement (never exposes private codes)
+      parameters:
+        - name: placement
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Public active promotions }
+  /v1/promotions/{code}/copy:
+    post:
+      summary: Record code-copy telemetry event
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Telemetry recorded }
+  /v1/cms/pages/{slug}:
+    get:
+      summary: Fetch live atomically published Website Studio page blocks
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Published CMS page }
+        "404": { description: Page not published }
+  /v1/journal:
+    get:
+      summary: List published source-reviewed Journal articles with FAQs and related SKUs
+      responses:
+        "200": { description: Journal articles }
+  /v1/redirects:
+    get:
+      summary: List canonical SEO URL redirect rules
+      responses:
+        "200": { description: Redirect registry }
+  /v1/merchant-feed.json:
+    get:
+      summary: Structured Google Merchant Center feed for published variants
+      responses:
+        "200": { description: Merchant feed JSON }
+  /v1/gifting/corporate-leads:
+    post:
+      summary: Submit corporate gifting multi-address GST quote enquiry (min 10 boxes)
+      responses:
+        "201": { description: Corporate lead recorded }
+        "422": { description: Validation error }
+
+  # Owner-Scoped Carts, Coupons & Login Merge
+  /v1/carts:
+    post:
+      summary: Create owned anonymous or authenticated cart
+      responses:
+        "201": { description: Cart created }
+  /v1/carts/{id}:
+    get:
+      summary: Read owned cart (IDOR protected)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Owned cart }
+        "403": { description: Forbidden cart access }
+    patch:
+      summary: Update owned cart line quantities with optimistic version check
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Updated server-calculated cart }
+        "409": { description: Cart version conflict }
+  /v1/carts/{id}/merge:
+    post:
+      summary: Merge guest cart into verified customer identity upon OTP sign-in
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Cart merged into customer }
+  /v1/carts/{id}/offers:
+    get:
+      summary: List eligible public offers for owned cart
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Eligible offers }
+  /v1/carts/{id}/coupons:
+    post:
+      summary: Apply coupon code to owned cart (rate-limited, server-authoritative)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Coupon applied }
+        "422": { description: Coupon ineligible }
+        "429": { description: Coupon rate limit exceeded }
   /v1/carts/{id}/coupons/{code}:
     delete:
       summary: Remove coupon code from owned cart
-      security: [{ customerSession: [] }]
       parameters:
         - name: id
           in: path
@@ -341,34 +298,211 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        "200": { description: Coupon removed }
+
+  # Checkout Quote, Idempotent Attempt, Payment Verification & Orders
+  /v1/checkout/quote:
+    post:
+      summary: Automatic checkout address PIN serviceability & fee quote
+      responses:
         "200":
-          description: Coupon removed and cart recalculated
+          description: Delivery quote (serviceable, unserviceable, or unknown)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckoutQuoteResponse" }
+  /v1/checkout/attempt:
+    post:
+      summary: Revalidate quote/policy/payment-mode, reserve stock atomically, and create attempt
+      responses:
+        "201": { description: Checkout attempt created }
+        "409": { description: Quote expired, policy changed, payment mode changed, or insufficient stock }
+  /v1/payments/verify:
+    post:
+      summary: Server-side Razorpay HMAC signature & capture amount verification
+      responses:
+        "200": { description: Payment verified and order confirmed or queued for recovery }
+        "422": { description: Invalid signature or amount mismatch }
+  /v1/payments/sandbox-sign:
+    post:
+      summary: Non-production sandbox callback signature helper (disabled in live/production)
+      responses:
+        "200": { description: Sandbox test callback signature }
+        "403": { description: Disabled in live/production }
+  /v1/orders/{id}:
+    get:
+      summary: Get owned customer order summary (IDOR protected)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Order summary }
+        "403": { description: Forbidden }
+  /v1/orders/{id}/invoice:
+    get:
+      summary: Get immutable GST invoice snapshot for verified order owner
+      security: [{ customerSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Immutable GST invoice }
+        "403": { description: Verified owner identity required }
+  /v1/tracking/{token}:
+    get:
+      summary: Scoped redacted DFF-branded split-parcel tracking timeline (no-store)
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Redacted verified tracking timeline }
+        "404": { description: Invalid or expired tracking token }
+
+  # Customer OTP Auth & Self-Service Account Portal
   /v1/auth/otp/request:
     post:
-      summary: Request rate-limited 3-minute mobile/email OTP challenge
+      summary: Request rate-limited 3-minute mobile/email OTP challenge (60s cooldown)
       responses:
-        "200":
-          description: OTP challenge issued (plaintext never returned in HTTP body)
-        "429":
-          description: Resend cooldown or rate limit exceeded
+        "200": { description: OTP challenge issued }
+        "429": { description: Cooldown or rate limit exceeded }
   /v1/auth/otp/verify:
     post:
-      summary: Verify single-use customer OTP challenge
+      summary: Verify single-use customer OTP challenge and issue signed session token
       responses:
-        "200":
-          description: OTP verified and session created
-        "401":
-          description: Invalid, expired, or already-used OTP
-  /v1/admin/courier-policies:
+        "200": { description: OTP verified }
+        "401": { description: Invalid, expired, or replayed OTP }
+  /v1/auth/logout:
+    post:
+      summary: Revoke customer session token
+      security: [{ customerSession: [] }]
+      responses:
+        "200": { description: Session revoked }
+  /v1/account/link-identity:
+    post:
+      summary: Link verified secondary mobile/email identity with collision guard (T10)
+      security: [{ customerSession: [] }]
+      responses:
+        "200": { description: Secondary identity linked }
+        "409": { description: Identity collision — reauthentication required }
+  /v1/account/profile:
     get:
-      summary: List local DFF courier allow/deny rules (shipping.manage or shipping.assign)
+      summary: Fetch verified customer profile, orders, GST invoices, loyalty ledger, and tickets
+      security: [{ customerSession: [] }]
+      responses:
+        "200": { description: Customer profile bundle }
+  /v1/account/addresses:
+    post:
+      summary: Save customer delivery address
+      security: [{ customerSession: [] }]
+      responses:
+        "201": { description: Address saved }
+  /v1/account/wishlist:
+    post:
+      summary: Toggle saved wishlist variant ID
+      security: [{ customerSession: [] }]
+      responses:
+        "200": { description: Wishlist updated }
+  /v1/account/consent:
+    patch:
+      summary: Update explicit marketing opt-in/out preferences (WhatsApp, SMS, Email)
+      security: [{ customerSession: [] }]
+      responses:
+        "200": { description: Consent updated }
+  /v1/account/tickets:
+    post:
+      summary: Open order-linked customer support ticket
+      security: [{ customerSession: [] }]
+      responses:
+        "201": { description: Support ticket created }
+  /v1/account/privacy-requests:
+    post:
+      summary: Submit DPDP data export or personal data erasure request (preserving statutory GST records)
+      security: [{ customerSession: [] }]
+      responses:
+        "201": { description: Privacy request logged }
+
+  # Provider Webhooks
+  /v1/webhooks/razorpay:
+    post:
+      summary: Raw-body HMAC-SHA256 verified Razorpay webhook with durable inbox deduplication
+      responses:
+        "202": { description: Webhook accepted }
+        "401": { description: Invalid signature }
+  /v1/webhooks/shiprocket:
+    post:
+      summary: Timing-safe token verified Shiprocket parcel scan webhook
+      responses:
+        "202": { description: Parcel scan accepted }
+        "401": { description: Invalid webhook token }
+
+  # Staff Admin Realm Endpoints (Deny-by-Default RBAC + MFA + Append-Only Audit)
+  /v1/admin/overview:
+    get:
+      summary: Operations KPI overview, verified orders, net sales, and exception counts
       security: [{ staffSession: [] }]
       responses:
-        "200":
-          description: Courier policy list
+        "200": { description: Operations overview }
+  /v1/admin/exceptions:
+    get:
+      summary: List checkout/payment/stock reconciliation exceptions
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Exception queue }
+  /v1/admin/catalogue:
+    get:
+      summary: List all categories, products, ATP stock, and redirects
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Admin catalogue }
+  /v1/admin/categories:
+    post:
+      summary: Create or update acyclic product category (catalogue.write)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Category saved }
+  /v1/admin/products:
+    post:
+      summary: Create or update product SKU with distinct net/gross weights (catalogue.write)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Product saved }
+  /v1/admin/products/{id}/archive:
+    post:
+      summary: Archive referenced product without destructive deletion (catalogue.write)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Product archived }
+  /v1/admin/catalogue/csv-import:
+    post:
+      summary: Bulk CSV catalogue dry-run and commit importer (catalogue.write)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: CSV validation/import report }
+  /v1/admin/redirects:
+    post:
+      summary: Upsert cycle-checked SEO canonical redirect rule (cms.publish + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Redirect rule saved }
+  /v1/admin/courier-policies:
+    get:
+      summary: List local DFF courier allow/deny rules
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Courier policies }
   /v1/admin/courier-policies/{id}:
     patch:
-      summary: Update local courier allow/deny rules and priority (shipping.manage + MFA)
+      summary: Update local courier allow/deny rules with optimistic version check (shipping.manage + MFA)
       security: [{ staffSession: [] }]
       parameters:
         - name: id
@@ -381,13 +515,45 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CourierPolicyPatchRequest" }
       responses:
-        "200":
-          description: Policy updated and audited
-        "409":
-          description: Policy version conflict
+        "200": { description: Policy updated and audited }
+        "409": { description: Version conflict }
+  /v1/admin/courier-policies/simulate:
+    post:
+      summary: Simulate eligible ranked couriers for PIN, weight, and payment mode
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Simulation result }
+  /v1/admin/fulfillments:
+    get:
+      summary: List branch-scoped warehouse fulfillment tasks, parcels, and quarantined returns
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Warehouse queues }
+    post:
+      summary: Create warehouse fulfillment task (orders.fulfill)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Task created }
+  /v1/admin/fulfillments/{id}/{stage}:
+    post:
+      summary: Execute warehouse scan stage (pick, pack, qc, handover)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: stage
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [pick, pack, qc, handover]
+      responses:
+        "200": { description: Stage completed }
   /v1/admin/parcels/{id}/assign:
     post:
-      summary: Assign eligible courier AWB to QC-passed fulfillment parcel (shipping.assign)
+      summary: Assign eligible enabled courier AWB to QC-passed fulfillment (shipping.assign)
       security: [{ staffSession: [] }]
       parameters:
         - name: id
@@ -395,27 +561,49 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200":
-          description: Eligible AWB assigned (fulfillment stays ready until handover)
-        "422":
-          description: QC missing or courier disabled/ineligible under DFF policy
-  /v1/admin/exceptions:
+        "200": { description: Eligible AWB assigned }
+  /v1/admin/parcels/{id}/exception:
+    post:
+      summary: Record NDR, RTO, or revised ETA parcel exception resolution (shipping.assign)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Parcel exception resolution recorded }
+  /v1/admin/returns:
+    post:
+      summary: Receive returned food pack into mandatory quarantine (auto_restock=false)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Return quarantined }
+  /v1/admin/returns/{id}/disposition:
+    post:
+      summary: Record explicit QC disposition for quarantined food return
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Return disposition recorded }
+  /v1/admin/promotions:
     get:
-      summary: List open checkout/payment/shipping reconciliation exceptions
+      summary: List all promotion rules and campaign redemption telemetry reports
       security: [{ staffSession: [] }]
       responses:
-        "200":
-          description: Reconciliation exception queue
-  /v1/admin/catalogue/csv-import:
+        "200": { description: Promotions and telemetry }
     post:
-      summary: Bulk CSV catalogue import with dry-run validation & per-row error reporting (catalogue.write)
+      summary: Create or update C01/C02/C03 coupon campaign (maker-checker enforced)
       security: [{ staffSession: [] }]
       responses:
-        "200":
-          description: Dry-run or import summary
-  /v1/admin/promotions/{code}/pause:
+        "201": { description: Promotion saved }
+  /v1/admin/promotions/{code}/publish:
     post:
-      summary: Emergency pause coupon campaign (promotions.approve + MFA)
+      summary: Approve and publish promotion campaign (promotions.approve + MFA)
       security: [{ staffSession: [] }]
       parameters:
         - name: code
@@ -423,11 +611,74 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200":
-          description: Promotion paused
-  /v1/admin/cms/{slug}/draft:
+        "200": { description: Promotion published }
+  /v1/admin/promotions/{code}/pause:
     post:
-      summary: Create sanitized Website Studio page draft version (cms.draft)
+      summary: Emergency pause promotion campaign (promotions.approve + MFA)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Promotion paused }
+  /v1/admin/finance:
+    get:
+      summary: List immutable GST invoices, credit notes, quotations, challans, COD ledgers, and settlements
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Finance ledger bundle }
+  /v1/admin/finance/credit-notes:
+    post:
+      summary: Issue bounded GST credit note against immutable invoice (finance.refund_approve + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Credit note issued }
+  /v1/admin/finance/quotations:
+    post:
+      summary: Create formal corporate/manual GST quotation (finance.reconcile + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Quotation created }
+  /v1/admin/finance/challans:
+    post:
+      summary: Issue non-invoice Delivery Challan for stock/sample movement (finance.reconcile + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Delivery challan issued }
+  /v1/admin/finance/settlements:
+    post:
+      summary: Reconcile gateway or COD bank UTR settlement record (finance.reconcile + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Settlement reconciled }
+  /v1/admin/finance/cod-status:
+    post:
+      summary: Advance COD lifecycle state (cod_due -> cod_collected -> cod_remitted)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: COD status updated }
+  /v1/admin/tickets:
+    get:
+      summary: List masked customer support tickets and corporate gifting enquiries
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Tickets and leads }
+  /v1/admin/tickets/{id}:
+    patch:
+      summary: Update support ticket status and resolution note (support.ticket_write)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Ticket updated }
+  /v1/admin/cms/{slug}:
+    get:
+      summary: List Website Studio page versions and current live publish pointer
       security: [{ staffSession: [] }]
       parameters:
         - name: slug
@@ -435,8 +686,18 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "201":
-          description: Draft version created
+        "200": { description: CMS versions }
+  /v1/admin/cms/{slug}/draft:
+    post:
+      summary: Create XSS-sanitized Website Studio draft version (cms.draft)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Draft created }
   /v1/admin/cms/{slug}/publish:
     post:
       summary: Approve and atomically publish Website Studio version (cms.publish + MFA)
@@ -447,27 +708,50 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "200":
-          description: Version published atomically
-  /v1/admin/integrations/health:
-    get:
-      summary: Check masked provider health & configuration status (settings.technical + MFA)
-      security: [{ staffSession: [] }]
-      responses:
-        "200":
-          description: Provider health statuses with masked credentials
-  /v1/webhooks/{provider}:
+        "200": { description: Version published }
+  /v1/admin/cms/{slug}/rollback:
     post:
-      summary: Receive signed external provider webhook (razorpay HMAC or shiprocket token)
+      summary: Atomically roll back publish pointer to a prior approved version (cms.publish + MFA)
+      security: [{ staffSession: [] }]
       parameters:
-        - name: provider
+        - name: slug
           in: path
           required: true
-          schema:
-            type: string
-            enum: [razorpay, shiprocket, aisensy, msg91]
+          schema: { type: string }
       responses:
-        "202":
-          description: Verified webhook persisted to durable inbox
-        "401":
-          description: Invalid webhook signature or token
+        "200": { description: Pointer rolled back }
+  /v1/admin/journal:
+    post:
+      summary: Upsert XSS-sanitized Journal article with FAQs and review date (cms.publish + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Journal article saved }
+  /v1/admin/integrations/health:
+    get:
+      summary: Inspect provider adapter health with masked credentials (settings.technical + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Provider health statuses }
+  /v1/admin/outbox:
+    get:
+      summary: Inspect durable outbox pending, dead-letter, and dispatched queues (settings.technical + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Outbox queues }
+  /v1/admin/outbox/{id}/replay:
+    post:
+      summary: Replay dead-lettered outbox event safely (settings.technical + MFA)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: DLQ event requeued }
+  /v1/admin/audit-events:
+    get:
+      summary: Read append-only PII/secret-redacted audit trail
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Redacted audit events }

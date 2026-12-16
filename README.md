@@ -51,6 +51,8 @@ Dedicated single-company D2C e-commerce platform for **Chirasvi Retail Private L
 cp .env.example .env
 pnpm install
 pnpm db:up
+pnpm db:migrate
+pnpm db:seed
 pnpm verify
 ```
 
