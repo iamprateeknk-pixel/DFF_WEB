@@ -11,10 +11,12 @@ import {
   LogOut,
   MapPin,
   Package,
+  Printer,
   Shield,
   Ticket,
   Trash2,
   Truck,
+  X,
 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
@@ -72,6 +74,9 @@ interface AccountProfilePayload {
       supply_type: string;
       taxable_total_paise: number;
       tax_total_paise: number;
+      cgst_total_paise?: number;
+      sgst_total_paise?: number;
+      igst_total_paise?: number;
       grand_total_paise: number;
     };
   }>;
@@ -99,6 +104,9 @@ export default function AccountPage() {
   const { wishlistVariantIds, toggleWishlist, updateQuantity, openDrawer } = useCart();
   const [session, setSession] = useState<StoredSession | null>(null);
   const [profileData, setProfileData] = useState<AccountProfilePayload | null>(null);
+  const [selectedInvoice, setSelectedInvoice] = useState<
+    AccountProfilePayload["invoices"][number] | null
+  >(null);
 
   // OTP Login state
   const [loginChannel, setLoginChannel] = useState<"mobile" | "email">("mobile");
@@ -548,9 +556,31 @@ export default function AccountPage() {
                           {ord.payment_method.toUpperCase()} • {ord.payment_status}
                         </div>
                         {inv && (
-                          <div style={{ color: dffColors.sage, fontWeight: 600, marginTop: "4px" }}>
-                            <FileText size={12} style={{ verticalAlign: "middle" }} /> GST Invoice:{" "}
-                            <code>{inv.invoice_number}</code> (Tax: {formatPaiseToInr(inv.snapshot.tax_total_paise)})
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "6px" }}>
+                            <span style={{ color: dffColors.sage, fontWeight: 600 }}>
+                              <FileText size={12} style={{ verticalAlign: "middle" }} /> GST Invoice:{" "}
+                              <code>{inv.invoice_number}</code> (Tax: {formatPaiseToInr(inv.snapshot.tax_total_paise)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedInvoice(inv)}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                minHeight: "30px",
+                                padding: "0 10px",
+                                borderRadius: "6px",
+                                border: `1px solid ${dffColors.brandNavy}`,
+                                backgroundColor: dffColors.white,
+                                color: dffColors.brandNavy,
+                                fontSize: "0.75rem",
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <Printer size={12} /> View / Print GST Invoice
+                            </button>
                           </div>
                         )}
                         <div style={{ marginTop: "6px" }}>
@@ -781,6 +811,171 @@ export default function AccountPage() {
             </div>
           )}
         </section>
+
+        {/* Printable GST Tax Invoice Modal (V1.3 Sec 07) */}
+        {selectedInvoice && (() => {
+          const snap = selectedInvoice.snapshot;
+          const isIntra = snap.supply_type.toLowerCase().includes("intra");
+          const cgstPaise =
+            snap.cgst_total_paise ?? (isIntra ? Math.floor(snap.tax_total_paise / 2) : 0);
+          const sgstPaise =
+            snap.sgst_total_paise ?? (isIntra ? snap.tax_total_paise - cgstPaise : 0);
+          const igstPaise = snap.igst_total_paise ?? (isIntra ? 0 : snap.tax_total_paise);
+          const issuedIst = new Date(selectedInvoice.issued_at).toLocaleString("en-IN", {
+            timeZone: "Asia/Kolkata",
+            dateStyle: "medium",
+            timeStyle: "short",
+          });
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="gst-invoice-modal-title"
+              style={{
+                position: "fixed",
+                inset: 0,
+                backgroundColor: "rgba(15, 23, 42, 0.55)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "16px",
+                zIndex: 100,
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: dffColors.white,
+                  borderRadius: "10px",
+                  border: `1px solid ${dffColors.border}`,
+                  maxWidth: "600px",
+                  width: "100%",
+                  padding: "24px",
+                  boxShadow: "0 20px 50px rgba(15,23,42,0.2)",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", borderBottom: `1px solid ${dffColors.border}`, paddingBottom: "12px", marginBottom: "16px" }}>
+                  <div>
+                    <h2 id="gst-invoice-modal-title" style={{ margin: 0, fontSize: "1.125rem", color: dffColors.brandNavy }}>
+                      Tax Invoice (GST) — Dry Fruit Farm
+                    </h2>
+                    <div style={{ fontSize: "0.75rem", color: dffColors.mutedText, marginTop: "2px" }}>
+                      Chirasvi Retail Pvt. Ltd. • Jaipur, Rajasthan (Place of Supply: Rajasthan / India)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close GST invoice modal"
+                    onClick={() => setSelectedInvoice(null)}
+                    style={{
+                      minWidth: "34px",
+                      minHeight: "34px",
+                      borderRadius: "6px",
+                      border: `1px solid ${dffColors.border}`,
+                      backgroundColor: dffColors.ivory,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "0.8125rem", marginBottom: "16px" }}>
+                  <div>
+                    <div style={{ color: dffColors.mutedText }}>Invoice Number</div>
+                    <strong><code>{selectedInvoice.invoice_number}</code></strong>
+                  </div>
+                  <div>
+                    <div style={{ color: dffColors.mutedText }}>Order Reference</div>
+                    <strong><code>{selectedInvoice.order_id}</code></strong>
+                  </div>
+                  <div>
+                    <div style={{ color: dffColors.mutedText }}>Issued At (IST)</div>
+                    <strong>{issuedIst} IST</strong>
+                  </div>
+                  <div>
+                    <div style={{ color: dffColors.mutedText }}>GST Supply Type</div>
+                    <strong>{isIntra ? "Intra-State (CGST + SGST)" : "Inter-State (IGST)"}</strong>
+                  </div>
+                </div>
+
+                <div style={{ border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "14px", backgroundColor: dffColors.ivory, fontSize: "0.875rem", marginBottom: "16px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
+                    <span>Taxable Value</span>
+                    <strong>{formatPaiseToInr(snap.taxable_total_paise)}</strong>
+                  </div>
+                  {isIntra ? (
+                    <>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "4px", color: dffColors.mutedText }}>
+                        <span>CGST</span>
+                        <span>{formatPaiseToInr(cgstPaise)}</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px", color: dffColors.mutedText }}>
+                        <span>SGST</span>
+                        <span>{formatPaiseToInr(sgstPaise)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px", color: dffColors.mutedText }}>
+                      <span>IGST</span>
+                      <span>{formatPaiseToInr(igstPaise)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "8px", borderTop: `1px solid ${dffColors.border}`, fontWeight: 700, fontSize: "1rem", color: dffColors.brandNavy }}>
+                    <span>Grand Total (Incl. GST)</span>
+                    <span>{formatPaiseToInr(snap.grand_total_paise)}</span>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                    Immutable GST snapshot stored in DFFCommerce OS ledger.
+                  </span>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        minHeight: "38px",
+                        padding: "0 14px",
+                        borderRadius: "6px",
+                        border: "none",
+                        backgroundColor: dffColors.brandNavy,
+                        color: dffColors.white,
+                        fontWeight: 600,
+                        fontSize: "0.8125rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <Printer size={14} /> Print / Save PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInvoice(null)}
+                      style={{
+                        minHeight: "38px",
+                        padding: "0 14px",
+                        borderRadius: "6px",
+                        border: `1px solid ${dffColors.border}`,
+                        backgroundColor: dffColors.white,
+                        fontWeight: 600,
+                        fontSize: "0.8125rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </main>
     </StorefrontShell>
   );

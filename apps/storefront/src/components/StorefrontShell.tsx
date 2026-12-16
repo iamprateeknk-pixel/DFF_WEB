@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Gift,
+  Globe,
   Home,
   Minus,
   Plus,
@@ -26,14 +28,79 @@ interface StorefrontShellProps {
   onSearchChange?: (q: string) => void;
 }
 
+const LANG_KEY = "dff_lang_pref_v1";
+
+const SHELL_COPY = {
+  en: {
+    announcement:
+      "Chirasvi Retail Pvt. Ltd. • Dry Fruit Farm — Transparent per-100g pricing & verified checkout delivery (no PIN gate on browsing)",
+    searchPlaceholder: "Search almonds, badam, kaju, akhrot, khajoor...",
+    gifting: "Gifting",
+    stores: "Stores",
+    journal: "Journal",
+    track: "Track",
+    account: "Account",
+    cart: "Cart",
+  },
+  hi: {
+    announcement:
+      "चिरस्वी रिटेल प्रा. लि. • ड्राई फ्रूट फार्म — पारदर्शी प्रति-100 ग्राम मूल्य और चेकआउट पर स्वतः पिन सत्यापन",
+    searchPlaceholder: "बादाम, काजू, अखरोट, खजूर या SKU खोजें...",
+    gifting: "उपहार",
+    stores: "स्टोर्स",
+    journal: "जर्नल",
+    track: "ट्रैक",
+    account: "खाता",
+    cart: "कार्ट",
+  },
+} as const;
+
 export function StorefrontShell({
   children,
-  searchQuery = "",
+  searchQuery,
   onSearchChange,
 }: StorefrontShellProps) {
+  const router = useRouter();
   const { cart, totals, drawerOpen, couponError, openDrawer, closeDrawer, updateQuantity, applyCoupon } =
     useCart();
   const [couponInput, setCouponInput] = useState("");
+  const [localSearch, setLocalSearch] = useState(searchQuery ?? "");
+  const [lang, setLang] = useState<"en" | "hi">("en");
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(LANG_KEY);
+      if (saved === "hi" || saved === "en") setLang(saved);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const toggleLang = () => {
+    const next = lang === "en" ? "hi" : "en";
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_KEY, next);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const t = SHELL_COPY[lang];
+  const currentSearch = onSearchChange ? (searchQuery ?? "") : localSearch;
+
+  const handleSearchInput = (val: string) => {
+    if (onSearchChange) onSearchChange(val);
+    else setLocalSearch(val);
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSearchChange) {
+      const q = localSearch.trim();
+      router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
+    }
+  };
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
@@ -47,8 +114,7 @@ export function StorefrontShell({
           fontSize: "0.8125rem",
         }}
       >
-        Chirasvi Retail Pvt. Ltd. • Dry Fruit Farm — Transparent per-100g pricing &amp; verified
-        checkout delivery (no PIN gate on browsing)
+        {t.announcement}
       </div>
 
       {/* Compact Brand Header */}
@@ -104,8 +170,12 @@ export function StorefrontShell({
             DRY FRUIT FARM
           </Link>
 
-          {/* Visible Search Bar */}
-          <div style={{ flex: "1 1 280px", maxWidth: "520px", position: "relative" }}>
+          {/* Universal Search Bar (Works on every route via /search?q=...) */}
+          <form
+            onSubmit={handleSearchSubmit}
+            role="search"
+            style={{ flex: "1 1 260px", maxWidth: "480px", position: "relative" }}
+          >
             <Search
               size={18}
               aria-hidden="true"
@@ -120,9 +190,9 @@ export function StorefrontShell({
             <input
               type="search"
               aria-label="Search dry fruits, nuts, and Hindi or Hinglish aliases"
-              value={searchQuery}
-              onChange={(e) => onSearchChange?.(e.target.value)}
-              placeholder="Search almonds, badam, kaju, akhrot, khajoor..."
+              value={currentSearch}
+              onChange={(e) => handleSearchInput(e.target.value)}
+              placeholder={t.searchPlaceholder}
               style={{
                 width: "100%",
                 minHeight: "44px",
@@ -134,31 +204,53 @@ export function StorefrontShell({
                 fontSize: "0.9375rem",
               }}
             />
-          </div>
+          </form>
 
           <nav
             aria-label="Storefront navigation"
-            style={{ display: "flex", alignItems: "center", gap: "14px", fontSize: "0.875rem", flexWrap: "wrap" }}
+            style={{ display: "flex", alignItems: "center", gap: "12px", fontSize: "0.875rem", flexWrap: "wrap" }}
           >
             <Link href="/gifting" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
               <Gift size={15} aria-hidden="true" />
-              Gifting
+              {t.gifting}
             </Link>
             <Link href="/stores" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
               <Store size={15} aria-hidden="true" />
-              Stores
+              {t.stores}
             </Link>
             <Link href="/journal" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
-              Journal
+              {t.journal}
             </Link>
             <Link href="/track" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
               <Truck size={15} aria-hidden="true" />
-              Track
+              {t.track}
             </Link>
             <Link href="/account" style={{ display: "inline-flex", alignItems: "center", gap: "5px", minHeight: "44px" }}>
               <User size={15} aria-hidden="true" />
-              Account
+              {t.account}
             </Link>
+            <button
+              type="button"
+              onClick={toggleLang}
+              aria-label={lang === "en" ? "Switch language to Hindi" : "Switch language to English"}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                minHeight: "38px",
+                padding: "4px 10px",
+                borderRadius: "6px",
+                border: `1px solid ${dffColors.border}`,
+                backgroundColor: dffColors.ivory,
+                color: dffColors.brandNavy,
+                fontSize: "0.8125rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <Globe size={14} aria-hidden="true" />
+              {lang === "en" ? "हिंदी" : "EN"}
+            </button>
             <button
               type="button"
               onClick={openDrawer}
@@ -178,7 +270,9 @@ export function StorefrontShell({
               }}
             >
               <ShoppingBag size={16} aria-hidden="true" />
-              <span>Cart ({totals.itemCount})</span>
+              <span>
+                {t.cart} ({totals.itemCount})
+              </span>
             </button>
           </nav>
         </div>

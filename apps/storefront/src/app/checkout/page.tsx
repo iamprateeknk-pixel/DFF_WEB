@@ -188,6 +188,20 @@ export default function CheckoutPage() {
   const [city, setCity] = useState("");
   const [stateName, setStateName] = useState("");
   const [line1, setLine1] = useState("");
+  const [landmark, setLandmark] = useState("");
+  const [marketingOptIn, setMarketingOptIn] = useState(false); // Never prechecked (V1.3 Sec 06)
+  const [savedAddresses, setSavedAddresses] = useState<
+    Array<{
+      id: string;
+      recipient_name: string;
+      phone: string;
+      pin_code: string;
+      city: string;
+      state: string;
+      line1: string;
+      landmark?: string;
+    }>
+  >([]);
   const [paymentMethod, setPaymentMethod] = useState<"prepaid" | "cod">("prepaid");
 
   const [checkingQuote, setCheckingQuote] = useState(false);
@@ -205,6 +219,7 @@ export default function CheckoutPage() {
       const raw = window.localStorage.getItem(CUSTOMER_SESSION_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as {
+          token?: string;
           customer_id?: string;
           verified_mobile?: string | null;
         };
@@ -213,6 +228,18 @@ export default function CheckoutPage() {
           setCheckoutMode("otp");
           if (parsed.verified_mobile && parsed.verified_mobile.length === 10) {
             setPhone(parsed.verified_mobile);
+          }
+          if (parsed.token) {
+            void fetch(`${getApiBaseUrl()}/v1/account/profile`, {
+              headers: { "x-dff-customer-session": parsed.token },
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((data: { customer?: { addresses?: typeof savedAddresses } } | null) => {
+                if (data?.customer?.addresses) {
+                  setSavedAddresses(data.customer.addresses);
+                }
+              })
+              .catch(() => undefined);
           }
         }
       }
@@ -841,6 +868,43 @@ export default function CheckoutPage() {
                   2. Delivery Address &amp; Automatic PIN Verification
                 </h2>
 
+                {savedAddresses.length > 0 && (
+                  <div style={{ marginBottom: "14px" }}>
+                    <div style={{ fontSize: "0.75rem", fontWeight: 700, color: dffColors.mutedText, marginBottom: "6px" }}>
+                      Saved Addresses (selecting triggers fresh PIN serviceability):
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {savedAddresses.map((addr) => (
+                        <button
+                          key={addr.id}
+                          type="button"
+                          onClick={() => {
+                            setName(addr.recipient_name);
+                            if (addr.phone) setPhone(addr.phone.replace(/\D/g, "").slice(0, 10));
+                            setPinCode(addr.pin_code);
+                            setCity(addr.city);
+                            setStateName(addr.state);
+                            setLine1(addr.line1);
+                            setLandmark(addr.landmark ?? "");
+                          }}
+                          style={{
+                            minHeight: "36px",
+                            padding: "4px 10px",
+                            borderRadius: "6px",
+                            border: `1px solid ${dffColors.brandNavy}`,
+                            backgroundColor: dffColors.champagne,
+                            fontSize: "0.75rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {addr.recipient_name} — {addr.city} ({addr.pin_code})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ display: "grid", gap: "12px" }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                     <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
@@ -895,14 +959,34 @@ export default function CheckoutPage() {
                     </label>
                   </div>
 
-                  <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
-                    House / Flat / Street Address
+                  <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "12px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                      House / Flat / Street Address
+                      <input
+                        value={line1}
+                        onChange={(e) => setLine1(e.target.value)}
+                        placeholder="42 MI Road, Near Panch Batti"
+                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                      />
+                    </label>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                      Landmark (Optional)
+                      <input
+                        value={landmark}
+                        onChange={(e) => setLandmark(e.target.value)}
+                        placeholder="Opposite Central Park Gate 2"
+                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                      />
+                    </label>
+                  </div>
+
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8125rem", color: dffColors.mutedText, cursor: "pointer" }}>
                     <input
-                      value={line1}
-                      onChange={(e) => setLine1(e.target.value)}
-                      placeholder="42 MI Road, Near Panch Batti"
-                      style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                      type="checkbox"
+                      checked={marketingOptIn}
+                      onChange={(e) => setMarketingOptIn(e.target.checked)}
                     />
+                    Send me optional seasonal harvest offers on WhatsApp / Email (never prechecked)
                   </label>
                 </div>
 
