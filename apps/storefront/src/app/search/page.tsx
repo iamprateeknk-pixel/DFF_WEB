@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Clock, Search } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { ProductTile } from "@/components/ProductTile";
-import { searchCatalogue } from "@/lib/catalogue";
+import { SYNTHETIC_PRODUCTS, type StorefrontProduct } from "@/lib/catalogue";
+import { fetchStorefrontCatalogue } from "@/lib/api-client";
 
 const RECENT_KEY = "dff_recent_searches_v1";
-const POPULAR_ALIASES = ["Badam", "Kaju", "Akhrot", "Khajoor", "W180", "Mamra"];
+const POPULAR_ALIASES = ["Badam", "Kaju", "Akhrot", "Khajoor", "W180", "DFF-MAMRA-500G"];
 
 export default function SearchPage() {
   const [query, setQuery] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
+  const [results, setResults] = useState<StorefrontProduct[]>(SYNTHETIC_PRODUCTS);
 
   useEffect(() => {
     try {
@@ -21,10 +23,19 @@ export default function SearchPage() {
         const parsed = JSON.parse(raw) as string[];
         if (Array.isArray(parsed)) setRecent(parsed.slice(0, 6));
       }
+      const urlQ = new URLSearchParams(window.location.search).get("q");
+      if (urlQ) setQuery(urlQ);
     } catch {
       // Ignore storage errors
     }
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchStorefrontCatalogue(query).then(setResults);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const recordSearch = (term: string) => {
     const clean = term.trim();
@@ -41,8 +52,6 @@ export default function SearchPage() {
     });
   };
 
-  const results = useMemo(() => searchCatalogue(query), [query]);
-
   return (
     <StorefrontShell searchQuery={query} onSearchChange={setQuery}>
       <main style={{ maxWidth: "1440px", margin: "0 auto", padding: "24px 20px" }}>
@@ -51,14 +60,14 @@ export default function SearchPage() {
           <h1 style={{ margin: 0, fontSize: "1.625rem" }}>Search Dry Fruit Farm</h1>
         </div>
         <p style={{ margin: "0 0 18px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Supports English, Hindi, Hinglish aliases (e.g. badam, kaju, akhrot, khajoor), and exact
-          SKUs — with zero PIN code prompt.
+          Supports English, Hindi, Hinglish aliases (e.g. badam, kaju, akhrot, khajoor), typo
+          tolerance, and exact SKUs via <code>/v1/search</code> — with zero PIN code prompt.
         </p>
 
         {/* Suggestions & Recent Searches */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", marginBottom: "20px" }}>
           <span style={{ fontSize: "0.8125rem", fontWeight: 700, color: dffColors.mutedText }}>
-            Popular aliases:
+            Popular aliases &amp; SKUs:
           </span>
           {POPULAR_ALIASES.map((alias) => (
             <button

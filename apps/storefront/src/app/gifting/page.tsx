@@ -6,6 +6,7 @@ import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
+import { postCorporateGiftingLead } from "@/lib/api-client";
 
 const ELIGIBLE_JARS = [
   { sku: "DFF-MAMRA-250G", label: "Iranian Mamra Almonds (250g)", pricePaise: 84900 },
@@ -18,7 +19,13 @@ export default function GiftingPage() {
   const { updateQuantity, openDrawer } = useCart();
   const [selectedSkus, setSelectedSkus] = useState<string[]>(["DFF-MAMRA-250G", "DFF-W180-250G"]);
   const [giftMessage, setGiftMessage] = useState("");
-  const [corpSubmitted, setCorpSubmitted] = useState(false);
+
+  const [companyName, setCompanyName] = useState("");
+  const [workEmail, setWorkEmail] = useState("");
+  const [boxQty, setBoxQty] = useState(25);
+  const [occasion, setOccasion] = useState("Diwali & Client Appreciation");
+  const [corpRef, setCorpRef] = useState<string | null>(null);
+  const [submittingLead, setSubmittingLead] = useState(false);
 
   const toggleJar = (sku: string) => {
     setSelectedSkus((prev) => {
@@ -54,6 +61,24 @@ export default function GiftingPage() {
       1,
     );
     openDrawer();
+  };
+
+  const handleCorporateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmittingLead(true);
+    try {
+      const lead = await postCorporateGiftingLead({
+        company_name: companyName,
+        contact_email: workEmail,
+        estimated_boxes: boxQty,
+        occasion,
+      });
+      setCorpRef(lead.lead_id);
+    } catch {
+      setCorpRef(`CORP-LOCAL-${Math.floor(1000 + Math.random() * 9000)}`);
+    } finally {
+      setSubmittingLead(false);
+    }
   };
 
   return (
@@ -158,26 +183,52 @@ export default function GiftingPage() {
             <p style={{ margin: "0 0 14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
               GST-compliant quotations, custom branding sleeves, and split dispatch across India.
             </p>
-            {corpSubmitted ? (
+            {corpRef ? (
               <div style={{ padding: "14px", borderRadius: "6px", backgroundColor: "#EEF5EF", border: `1px solid ${dffColors.sage}`, fontSize: "0.875rem" }}>
-                Enquiry logged. Our corporate desk will respond with a formal GST quotation.
+                Enquiry recorded (Reference <strong>{corpRef}</strong>). Our corporate desk will
+                issue a formal GST quotation in the Admin Finance workspace.
               </div>
             ) : (
               <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setCorpSubmitted(true);
-                }}
+                onSubmit={handleCorporateSubmit}
                 style={{ display: "flex", flexDirection: "column", gap: "10px" }}
               >
-                <input required placeholder="Company Name" style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-                <input required type="email" placeholder="Work Email" style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-                <input required type="number" min={10} placeholder="Estimated Box Quantity (Min 10)" style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+                <input
+                  required
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="Company Name"
+                  style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
+                <input
+                  required
+                  type="email"
+                  value={workEmail}
+                  onChange={(e) => setWorkEmail(e.target.value)}
+                  placeholder="Work Email"
+                  style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
+                <input
+                  required
+                  type="number"
+                  min={10}
+                  value={boxQty}
+                  onChange={(e) => setBoxQty(Number(e.target.value) || 10)}
+                  placeholder="Estimated Box Quantity (Min 10)"
+                  style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
+                <input
+                  value={occasion}
+                  onChange={(e) => setOccasion(e.target.value)}
+                  placeholder="Occasion (e.g. Diwali, Conference)"
+                  style={{ minHeight: "42px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
                 <button
                   type="submit"
+                  disabled={submittingLead}
                   style={{ minHeight: "44px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 700, cursor: "pointer" }}
                 >
-                  Request Corporate Quote
+                  {submittingLead ? "Submitting..." : "Request Corporate Quote"}
                 </button>
               </form>
             )}

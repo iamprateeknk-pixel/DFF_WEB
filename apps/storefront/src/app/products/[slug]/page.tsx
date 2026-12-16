@@ -1,13 +1,51 @@
 "use client";
 
-import { use, useState } from "react";
+import { use, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Minus, Plus, ShieldCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+  Minus,
+  Plus,
+  ShieldCheck,
+  Star,
+} from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
-import { computePer100gPaise, findProductBySlug } from "@/lib/catalogue";
+import { computePer100gPaise, findProductBySlug, type StorefrontProduct } from "@/lib/catalogue";
+import {
+  fetchProductReviews,
+  fetchStorefrontProductBySlug,
+  submitPurchaseReview,
+  type ProductReviewDto,
+} from "@/lib/api-client";
+
+const GALLERY_SLIDES = [
+  {
+    id: "front",
+    label: "Front Pack",
+    caption: "Airtight nitrogen-flushed stand-up pouch with grade & net weight clearly stated.",
+  },
+  {
+    id: "back_label",
+    label: "Back Nutrition & FSSAI Label",
+    caption: "Complete nutrition per 100g, allergen warning, batch lot number, and FSSAI verification date.",
+  },
+  {
+    id: "closeup",
+    label: "Kernel Close-Up",
+    caption: "Unbleached natural kernel texture photographed under neutral studio daylight.",
+  },
+  {
+    id: "size_ref",
+    label: "Size Reference",
+    caption: "Actual graded kernel size comparison — zero AI-generated food imagery.",
+  },
+];
 
 export default function ProductDetailPage({
   params,
@@ -15,9 +53,38 @@ export default function ProductDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = use(params);
-  const product = findProductBySlug(slug);
-  const { getVariantQty, updateQuantity, openDrawer } = useCart();
+  const [product, setProduct] = useState<StorefrontProduct | undefined>(() =>
+    findProductBySlug(slug),
+  );
+  const { getVariantQty, updateQuantity, openDrawer, toggleWishlist, isWishlisted } = useCart();
   const [selectedVariantId, setSelectedVariantId] = useState(product?.variants[0]?.id ?? "");
+  const [slideIdx, setSlideIdx] = useState(0);
+
+  const [reviews, setReviews] = useState<ProductReviewDto[]>([]);
+  const [moderationPolicy, setModerationPolicy] = useState(
+    "Purchase-linked reviews only. Unverified orders and fabricated counts are strictly rejected.",
+  );
+  const [reviewOrderId, setReviewOrderId] = useState("");
+  const [reviewName, setReviewName] = useState("");
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewTitle, setReviewTitle] = useState("");
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewStatus, setReviewStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    void fetchStorefrontProductBySlug(slug).then((found) => {
+      if (found) {
+        setProduct(found);
+        setSelectedVariantId((prev) =>
+          found.variants.some((v) => v.id === prev) ? prev : (found.variants[0]?.id ?? ""),
+        );
+      }
+    });
+    void fetchProductReviews(slug).then((data) => {
+      setModerationPolicy(data.moderation_policy);
+      setReviews(data.reviews);
+    });
+  }, [slug]);
 
   if (!product) {
     return (
@@ -37,6 +104,8 @@ export default function ProductDetailPage({
   const qtyInCart = getVariantQty(variant.id);
   const per100gPaise = computePer100gPaise(variant.pricePaise, variant.netWeightG);
   const isOutOfStock = variant.availableQty <= 0;
+  const savedInWishlist = isWishlisted(variant.id);
+  const activeSlide = GALLERY_SLIDES[slideIdx] ?? GALLERY_SLIDES[0]!;
 
   const lineTemplate = {
     productId: product.id,
@@ -51,8 +120,77 @@ export default function ProductDetailPage({
     unitPricePaise: variant.pricePaise,
   };
 
+  // Schema.org Product + Offer Structured Data (V1.3 Section 05 SEO)
+  const productJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: product.name,
+    description: product.shortDescription,
+    sku: variant.sku,
+    brand: {
+      "@type": "Brand",
+      name: "Dry Fruit Farm",
+    },
+    countryOfOrigin: product.disclosure.origin,
+    offers: product.variants.map((v) => ({
+      "@type": "Offer",
+      sku: v.sku,
+      name: `${product.name} (${v.label})`,
+      priceCurrency: "INR",
+      price: (v.pricePaise / 100).toFixed(2),
+      availability:
+        v.availableQty > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+      seller: {
+        "@type": "Organization",
+        name: "Chirasvi Retail Private Limited",
+      },
+    })),
+    ...(reviews.length > 0
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: (
+              reviews.reduce((s, r) => s + r.rating, 0) / reviews.length
+            ).toFixed(1),
+            reviewCount: reviews.length,
+          },
+        }
+      : {}),
+  };
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReviewStatus(null);
+    try {
+      const created = await submitPurchaseReview(product.slug, {
+        verified_order_id: reviewOrderId.trim(),
+        customer_display_name: reviewName.trim() || "Verified Buyer",
+        rating: reviewRating,
+        title: reviewTitle.trim(),
+        comment: reviewComment.trim(),
+      });
+      setReviews((prev) => [created, ...prev]);
+      setReviewStatus({ ok: true, text: "Verified purchase review published." });
+      setReviewOrderId("");
+      setReviewTitle("");
+      setReviewComment("");
+    } catch (err) {
+      setReviewStatus({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : "Review rejected — a verified DFF order ID is required.",
+      });
+    }
+  };
+
   return (
     <StorefrontShell>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+      />
       <main style={{ maxWidth: "1200px", margin: "0 auto", padding: "24px 20px" }}>
         <Link
           href="/"
@@ -75,40 +213,125 @@ export default function ProductDetailPage({
             gap: "28px",
           }}
         >
-          {/* Pack-Shot Gallery Frame */}
-          <div
-            style={{
-              backgroundColor: product.accentBg,
-              border: `1px solid ${dffColors.border}`,
-              borderRadius: "8px",
-              padding: "28px",
-              minHeight: "340px",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "space-between",
-            }}
-          >
-            <span
+          {/* Accessible Keyboard-Navigable Multi-Angle Pack Gallery (Annex 01 / V3 Sec 25) */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={`${product.name} product gallery`}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  setSlideIdx((i) => (i + 1) % GALLERY_SLIDES.length);
+                } else if (e.key === "ArrowLeft") {
+                  setSlideIdx((i) => (i - 1 + GALLERY_SLIDES.length) % GALLERY_SLIDES.length);
+                }
+              }}
               style={{
-                alignSelf: "flex-start",
-                backgroundColor: dffColors.white,
+                backgroundColor: product.accentBg,
                 border: `1px solid ${dffColors.border}`,
-                padding: "4px 10px",
-                borderRadius: "4px",
-                fontSize: "0.8125rem",
-                fontWeight: 600,
+                borderRadius: "8px",
+                padding: "24px",
+                minHeight: "320px",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "space-between",
               }}
             >
-              {product.category} • {product.disclosure.grade}
-            </span>
-            <div>
-              <p style={{ margin: 0, fontWeight: 700, fontSize: "1.125rem" }}>
-                Original Pack Photography Slot
-              </p>
-              <p style={{ margin: "6px 0 0", fontSize: "0.875rem", color: dffColors.mutedText }}>
-                Front pack, back nutrition label, kernel close-up, and size reference (no AI
-                misleading packaging).
-              </p>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span
+                  style={{
+                    backgroundColor: dffColors.white,
+                    border: `1px solid ${dffColors.border}`,
+                    padding: "4px 10px",
+                    borderRadius: "4px",
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                  }}
+                >
+                  {product.category} • {product.disclosure.grade}
+                </span>
+                <span style={{ fontSize: "0.75rem", fontWeight: 700, color: dffColors.mutedText }}>
+                  View {slideIdx + 1} / {GALLERY_SLIDES.length}
+                </span>
+              </div>
+
+              <div>
+                <p style={{ margin: 0, fontWeight: 700, fontSize: "1.125rem" }}>
+                  {activeSlide.label} — {variant.label}
+                </p>
+                <p style={{ margin: "6px 0 0", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                  {activeSlide.caption}
+                </p>
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <button
+                  type="button"
+                  aria-label="Previous gallery view"
+                  onClick={() =>
+                    setSlideIdx((i) => (i - 1 + GALLERY_SLIDES.length) % GALLERY_SLIDES.length)
+                  }
+                  style={{
+                    minWidth: "40px",
+                    minHeight: "40px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.white,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next gallery view"
+                  onClick={() => setSlideIdx((i) => (i + 1) % GALLERY_SLIDES.length)}
+                  style={{
+                    minWidth: "40px",
+                    minHeight: "40px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.white,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div role="tablist" aria-label="Pack views" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              {GALLERY_SLIDES.map((s, idx) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={idx === slideIdx}
+                  onClick={() => setSlideIdx(idx)}
+                  style={{
+                    flex: "1 1 110px",
+                    minHeight: "38px",
+                    padding: "4px 8px",
+                    borderRadius: "6px",
+                    border:
+                      idx === slideIdx
+                        ? `1.5px solid ${dffColors.brandNavy}`
+                        : `1px solid ${dffColors.border}`,
+                    backgroundColor: idx === slideIdx ? dffColors.champagne : dffColors.white,
+                    fontSize: "0.75rem",
+                    fontWeight: idx === slideIdx ? 700 : 500,
+                    cursor: "pointer",
+                  }}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -121,9 +344,32 @@ export default function ProductDetailPage({
               padding: "24px",
             }}
           >
-            <p style={{ margin: "0 0 6px", fontSize: "0.8125rem", color: dffColors.mutedText }}>
-              Origin: {product.disclosure.origin} • SKU: {variant.sku}
-            </p>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+              <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                Origin: {product.disclosure.origin} • SKU: {variant.sku}
+              </p>
+              <button
+                type="button"
+                onClick={() => toggleWishlist(variant.id)}
+                aria-pressed={savedInWishlist}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  minHeight: "36px",
+                  padding: "4px 10px",
+                  borderRadius: "6px",
+                  border: `1px solid ${dffColors.border}`,
+                  backgroundColor: savedInWishlist ? dffColors.champagne : dffColors.ivory,
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                <Heart size={14} fill={savedInWishlist ? dffColors.brandNavy : "none"} />
+                {savedInWishlist ? "Saved" : "Save"}
+              </button>
+            </div>
             <h1 style={{ margin: "0 0 10px", fontSize: "1.625rem" }}>{product.name}</h1>
             <p style={{ margin: "0 0 18px", color: dffColors.mutedText }}>
               {product.shortDescription}
@@ -131,7 +377,7 @@ export default function ProductDetailPage({
 
             <div style={{ marginBottom: "18px" }}>
               <div style={{ fontSize: "0.8125rem", fontWeight: 700, marginBottom: "8px" }}>
-                Select Pack Weight
+                Select Pack Weight (Net {variant.netWeightG}g / Gross {variant.grossWeightG}g)
               </div>
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 {product.variants.map((v) => {
@@ -160,7 +406,7 @@ export default function ProductDetailPage({
               </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "18px" }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "18px", flexWrap: "wrap" }}>
               <span style={{ fontSize: "1.75rem", fontWeight: 700 }}>
                 {formatPaiseToInr(variant.pricePaise)}
               </span>
@@ -174,7 +420,7 @@ export default function ProductDetailPage({
                 {formatPaiseToInr(variant.mrpPaise)}
               </span>
               <span style={{ fontSize: "0.875rem", color: dffColors.sage, fontWeight: 600 }}>
-                {formatPaiseToInr(per100gPaise)} / 100g (Incl. GST)
+                {formatPaiseToInr(per100gPaise)} / 100g (Incl. GST • {variant.availableQty} in stock)
               </span>
             </div>
 
@@ -329,6 +575,158 @@ export default function ProductDetailPage({
                 <li>Dietary Fiber: {product.disclosure.nutritionPer100g.fiberG} g</li>
               </ul>
             </div>
+          </div>
+        </section>
+
+        {/* Purchase-Linked Verified Reviews & Moderation Policy (V1.3 Sec 02 & 04) */}
+        <section
+          style={{
+            marginTop: "24px",
+            backgroundColor: dffColors.white,
+            border: `1px solid ${dffColors.border}`,
+            borderRadius: "8px",
+            padding: "24px",
+          }}
+        >
+          <h2 style={{ margin: "0 0 6px", fontSize: "1.25rem" }}>
+            Purchase-Linked Customer Reviews ({reviews.length})
+          </h2>
+          <p style={{ margin: "0 0 18px", fontSize: "0.8125rem", color: dffColors.mutedText }}>
+            Moderation Policy: {moderationPolicy}
+          </p>
+
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+              gap: "24px",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              {reviews.length === 0 ? (
+                <div
+                  style={{
+                    padding: "16px",
+                    borderRadius: "6px",
+                    backgroundColor: dffColors.ivory,
+                    fontSize: "0.875rem",
+                    color: dffColors.mutedText,
+                  }}
+                >
+                  No verified buyer reviews published for this SKU yet. We never display fabricated
+                  star counts.
+                </div>
+              ) : (
+                reviews.map((rev) => (
+                  <article
+                    key={rev.id}
+                    style={{
+                      padding: "14px",
+                      borderRadius: "6px",
+                      backgroundColor: dffColors.ivory,
+                      border: `1px solid ${dffColors.border}`,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+                      <strong style={{ fontSize: "0.9375rem" }}>{rev.title}</strong>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "0.8125rem", fontWeight: 700 }}>
+                        <Star size={14} fill={dffColors.brandGold} color={dffColors.brandGold} />
+                        {rev.rating}/5
+                      </span>
+                    </div>
+                    <p style={{ margin: "0 0 8px", fontSize: "0.875rem", color: dffColors.deepNavy }}>
+                      {rev.comment}
+                    </p>
+                    <div style={{ fontSize: "0.75rem", color: dffColors.sage, fontWeight: 600 }}>
+                      Verified Purchase ({rev.verified_order_id}) • {rev.customer_display_name}
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+
+            {/* Submit Purchase-Linked Review */}
+            <form
+              onSubmit={handleReviewSubmit}
+              style={{
+                padding: "16px",
+                borderRadius: "8px",
+                border: `1px solid ${dffColors.border}`,
+                backgroundColor: dffColors.ivory,
+                display: "flex",
+                flexDirection: "column",
+                gap: "10px",
+              }}
+            >
+              <strong style={{ fontSize: "0.9375rem" }}>Write a Verified Purchase Review</strong>
+              <input
+                required
+                value={reviewOrderId}
+                onChange={(e) => setReviewOrderId(e.target.value)}
+                placeholder="Verified DFF Order ID (e.g. DFF-2026-...)"
+                style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+              />
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: "8px" }}>
+                <input
+                  value={reviewName}
+                  onChange={(e) => setReviewName(e.target.value)}
+                  placeholder="Your Name (e.g. Rohan K.)"
+                  style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                />
+                <select
+                  value={reviewRating}
+                  onChange={(e) => setReviewRating(Number(e.target.value))}
+                  aria-label="Rating out of 5"
+                  style={{ minHeight: "38px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                >
+                  <option value={5}>5 Stars</option>
+                  <option value={4}>4 Stars</option>
+                  <option value={3}>3 Stars</option>
+                  <option value={2}>2 Stars</option>
+                  <option value={1}>1 Star</option>
+                </select>
+              </div>
+              <input
+                required
+                value={reviewTitle}
+                onChange={(e) => setReviewTitle(e.target.value)}
+                placeholder="Review headline"
+                style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+              />
+              <textarea
+                required
+                rows={2}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Share your honest feedback on kernel grade, freshness, and packaging..."
+                style={{ padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+              />
+              <button
+                type="submit"
+                style={{
+                  minHeight: "42px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: dffColors.brandNavy,
+                  color: dffColors.white,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                Verify Order &amp; Submit Review
+              </button>
+              {reviewStatus && (
+                <div
+                  style={{
+                    fontSize: "0.8125rem",
+                    color: reviewStatus.ok ? dffColors.sage : "#B91C1C",
+                    fontWeight: 600,
+                  }}
+                >
+                  {reviewStatus.text}
+                </div>
+              )}
+            </form>
           </div>
         </section>
       </main>

@@ -2,14 +2,28 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Minus, Plus, Tag, Trash2 } from "lucide-react";
+import { Heart, Minus, Plus, Tag, Trash2 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
 
+const SUGGESTED_COUPONS = [
+  { code: "WELCOME10", label: "10% off ₹500+ (up to ₹250)", minPaise: 50000 },
+  { code: "FESTIVE150", label: "Flat ₹150 off ₹1,200+", minPaise: 120000 },
+  { code: "FREESHIP", label: "Free Delivery on ₹499+", minPaise: 49900 },
+];
+
 export default function CartPage() {
-  const { cart, totals, couponError, updateQuantity, applyCoupon } = useCart();
+  const {
+    cart,
+    totals,
+    couponError,
+    updateQuantity,
+    applyCoupon,
+    toggleWishlist,
+    isWishlisted,
+  } = useCart();
   const [couponInput, setCouponInput] = useState("");
 
   return (
@@ -51,57 +65,83 @@ export default function CartPage() {
         ) : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "24px", alignItems: "start" }}>
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              {cart.lines.map((line) => (
-                <div
-                  key={line.variantId}
-                  style={{
-                    backgroundColor: dffColors.white,
-                    border: `1px solid ${dffColors.border}`,
-                    borderRadius: "8px",
-                    padding: "16px",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    gap: "12px",
-                  }}
-                >
-                  <div>
-                    <Link href={`/products/${line.productSlug}`} style={{ fontWeight: 700 }}>
-                      {line.productName}
-                    </Link>
-                    <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                      Pack: {line.packLabel} • SKU: {line.sku} • {formatPaiseToInr(line.unitPricePaise)} each
+              {cart.lines.map((line) => {
+                const wishlisted = isWishlisted(line.variantId);
+                return (
+                  <div
+                    key={line.variantId}
+                    style={{
+                      backgroundColor: dffColors.white,
+                      border: `1px solid ${dffColors.border}`,
+                      borderRadius: "8px",
+                      padding: "16px",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "12px",
+                    }}
+                  >
+                    <div>
+                      <Link href={`/products/${line.productSlug}`} style={{ fontWeight: 700 }}>
+                        {line.productName}
+                      </Link>
+                      <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                        Pack: {line.packLabel} • SKU: {line.sku} • {formatPaiseToInr(line.unitPricePaise)} each
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!wishlisted) toggleWishlist(line.variantId);
+                          updateQuantity(line, 0);
+                        }}
+                        style={{
+                          marginTop: "6px",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          border: "none",
+                          background: "transparent",
+                          padding: 0,
+                          fontSize: "0.75rem",
+                          color: dffColors.brandNavy,
+                          textDecoration: "underline",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <Heart size={12} /> Save for Later (Move to Wishlist)
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(line, line.quantity - 1)}
+                        aria-label="Decrease quantity"
+                        style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <strong>{line.quantity}</strong>
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(line, line.quantity + 1)}
+                        aria-label="Increase quantity"
+                        style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
+                      >
+                        <Plus size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateQuantity(line, 0)}
+                        aria-label="Remove item"
+                        style={{ border: "none", background: "transparent", color: dffColors.mutedText, cursor: "pointer" }}
+                      >
+                        <Trash2 size={16} />
+                      </button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(line, line.quantity - 1)}
-                      aria-label="Decrease quantity"
-                      style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
-                    >
-                      <Minus size={14} />
-                    </button>
-                    <strong>{line.quantity}</strong>
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(line, line.quantity + 1)}
-                      aria-label="Increase quantity"
-                      style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
-                    >
-                      <Plus size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateQuantity(line, 0)}
-                      aria-label="Remove item"
-                      style={{ border: "none", background: "transparent", color: dffColors.mutedText, cursor: "pointer" }}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <aside
@@ -113,11 +153,59 @@ export default function CartPage() {
               }}
             >
               <h2 style={{ margin: "0 0 12px", fontSize: "1.0625rem" }}>Estimated Summary</h2>
+
+              {/* Suggested Eligible Coupons (V1.3 Sec 04 & V3 Sec 25) */}
+              <div style={{ marginBottom: "12px" }}>
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: dffColors.mutedText, marginBottom: "6px" }}>
+                  Suggested Offers:
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {SUGGESTED_COUPONS.map((c) => {
+                    const eligible = totals.subtotalPaise >= c.minPaise;
+                    const active = cart.couponCode === c.code;
+                    return (
+                      <button
+                        key={c.code}
+                        type="button"
+                        disabled={!eligible}
+                        onClick={() => applyCoupon(active ? "" : c.code)}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          padding: "8px 10px",
+                          borderRadius: "6px",
+                          border: active
+                            ? `1.5px solid ${dffColors.sage}`
+                            : `1px solid ${dffColors.border}`,
+                          backgroundColor: active
+                            ? "#EEF5EF"
+                            : eligible
+                              ? dffColors.ivory
+                              : dffColors.white,
+                          opacity: eligible ? 1 : 0.6,
+                          fontSize: "0.8125rem",
+                          cursor: eligible ? "pointer" : "not-allowed",
+                          textAlign: "left",
+                        }}
+                      >
+                        <span>
+                          <strong>{c.code}</strong> — {c.label}
+                        </span>
+                        <span style={{ fontWeight: 700, color: active ? dffColors.sage : dffColors.brandNavy }}>
+                          {active ? "Remove" : eligible ? "Apply" : "Locked"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
                 <input
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value)}
-                  placeholder="WELCOME10 or FESTIVE150"
+                  placeholder="Enter coupon code"
                   style={{ flex: 1, minHeight: "40px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                 />
                 <button
@@ -143,6 +231,12 @@ export default function CartPage() {
                   <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.sage }}>
                     <span>Coupon ({cart.couponCode})</span>
                     <span>–{formatPaiseToInr(totals.couponDiscountPaise)}</span>
+                  </div>
+                )}
+                {totals.freeShippingCoupon && (
+                  <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.sage }}>
+                    <span>Coupon ({cart.couponCode})</span>
+                    <span>Free Shipping at Checkout</span>
                   </div>
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "1.125rem", borderTop: `1px solid ${dffColors.border}`, paddingTop: "10px", marginTop: "6px" }}>

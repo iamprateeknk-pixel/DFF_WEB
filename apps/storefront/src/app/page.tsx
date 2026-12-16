@@ -1,30 +1,110 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ShieldCheck, Sparkles, Store } from "lucide-react";
+import { RotateCcw, ShieldCheck, Sparkles, Store } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { ProductTile } from "@/components/ProductTile";
 import { OfferBanner } from "@/components/OfferBanner";
-import { searchCatalogue } from "@/lib/catalogue";
+import { useCart } from "@/components/CartContext";
+import { SYNTHETIC_PRODUCTS, type StorefrontProduct } from "@/lib/catalogue";
+import {
+  fetchPublicOffers,
+  fetchPublishedCmsHome,
+  fetchStorefrontCatalogue,
+  type PublicPromotionOffer,
+} from "@/lib/api-client";
 
-const CATEGORIES = ["All", "Almonds", "Cashews", "Walnuts", "Dates & Figs"];
+interface RecentOrderLocal {
+  orderId: string;
+  trackingToken?: string | null;
+  items: Array<{
+    productSlug: string;
+    productName: string;
+    packLabel: string;
+  }>;
+}
+
+const LAST_ORDER_KEY = "dff_last_order_v1";
 
 export default function StorefrontHomePage() {
+  const { updateQuantity, openDrawer } = useCart();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
+  const [products, setProducts] = useState<StorefrontProduct[]>(SYNTHETIC_PRODUCTS);
+  const [offers, setOffers] = useState<PublicPromotionOffer[] | null>(null);
+  const [cmsHero, setCmsHero] = useState<{
+    eyebrow?: string;
+    headline?: string;
+    subheadline?: string;
+  } | null>(null);
+  const [recentOrder, setRecentOrder] = useState<RecentOrderLocal | null>(null);
+
+  useEffect(() => {
+    void fetchStorefrontCatalogue().then(setProducts);
+    void fetchPublicOffers("homepage").then(setOffers);
+    void fetchPublishedCmsHome().then(setCmsHero);
+    try {
+      const raw = window.localStorage.getItem(LAST_ORDER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as RecentOrderLocal;
+        if (parsed && parsed.orderId && Array.isArray(parsed.items)) {
+          setRecentOrder(parsed);
+        }
+      }
+    } catch {
+      // Ignore client storage errors
+    }
+  }, []);
+
+  const categories = useMemo(() => {
+    const unique = Array.from(new Set(products.map((p) => p.category)));
+    return ["All", ...unique];
+  }, [products]);
 
   const filteredProducts = useMemo(() => {
-    const bySearch = searchCatalogue(searchQuery);
+    const q = searchQuery.trim().toLowerCase();
+    const bySearch = !q
+      ? products
+      : products.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.category.toLowerCase().includes(q) ||
+            p.hindiAliases.some((a) => a.toLowerCase().includes(q)) ||
+            p.variants.some((v) => v.sku.toLowerCase().includes(q)),
+        );
     if (selectedCategory === "All") return bySearch;
     return bySearch.filter((p) => p.category === selectedCategory);
-  }, [searchQuery, selectedCategory]);
+  }, [products, searchQuery, selectedCategory]);
+
+  const handleBuyAgainItem = (slug: string, packLabel: string) => {
+    const prod = products.find((p) => p.slug === slug);
+    const variant =
+      prod?.variants.find((v) => v.label === packLabel) ?? prod?.variants[0];
+    if (!prod || !variant || variant.availableQty <= 0) return;
+    updateQuantity(
+      {
+        productId: prod.id,
+        productSlug: prod.slug,
+        productName: prod.name,
+        variantId: variant.id,
+        sku: variant.sku,
+        packLabel: variant.label,
+        netWeightG: variant.netWeightG,
+        grossWeightG: variant.grossWeightG,
+        mrpPaise: variant.mrpPaise,
+        unitPricePaise: variant.pricePaise,
+      },
+      1,
+    );
+    openDrawer();
+  };
 
   return (
     <StorefrontShell searchQuery={searchQuery} onSearchChange={setSearchQuery}>
       <main style={{ maxWidth: "1440px", margin: "0 auto", padding: "20px" }}>
-        {/* Compact V3 Editorial Hero */}
+        {/* Compact V3 Editorial Hero (Wired to Website Studio CMS /v1/cms/pages/home) */}
         <section
           style={{
             backgroundColor: dffColors.brandNavy,
@@ -44,14 +124,15 @@ export default function StorefrontHomePage() {
               margin: "0 0 8px",
             }}
           >
-            Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd.
+            {cmsHero?.eyebrow ?? "Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd."}
           </p>
           <h1 style={{ margin: "0 0 10px", fontSize: "clamp(1.5rem, 3vw, 2.25rem)", fontWeight: 700 }}>
-            Graded Dry Fruits &amp; Nuts — Honest Pack Weights, Clear Per-100g Pricing
+            {cmsHero?.headline ??
+              "Graded Dry Fruits & Nuts — Honest Pack Weights, Clear Per-100g Pricing"}
           </h1>
           <p style={{ color: dffColors.champagne, maxWidth: "660px", margin: "0 0 20px", fontSize: "0.9375rem" }}>
-            Browse every pack size and nutrition disclosure freely without PIN pop-ups or forced
-            login. Delivery serviceability and exact fees verify automatically at checkout.
+            {cmsHero?.subheadline ??
+              "Browse every pack size and nutrition disclosure freely without PIN pop-ups or forced login. Delivery serviceability and exact fees verify automatically at checkout."}
           </p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
             <a
@@ -87,7 +168,80 @@ export default function StorefrontHomePage() {
           </div>
         </section>
 
-        {/* Public Offer Banners (C01 With-Image & C02 Text-Only) */}
+        {/* Returning Shopper "Buy Again" Strip — Private Client-Only State (V1.3 Sec 04 & Page 26) */}
+        {recentOrder && recentOrder.items.length > 0 && (
+          <section
+            aria-label="Buy Again"
+            style={{
+              backgroundColor: dffColors.white,
+              border: `1px solid ${dffColors.sage}`,
+              borderRadius: "8px",
+              padding: "18px 20px",
+              marginBottom: "24px",
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "12px",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: "0.75rem", fontWeight: 700, color: dffColors.sage, textTransform: "uppercase" }}>
+                Returning Shopper • Buy Again (Order {recentOrder.orderId})
+              </div>
+              <div style={{ fontSize: "0.9375rem", fontWeight: 600, marginTop: "2px" }}>
+                Replenish your recent Dry Fruit Farm essentials in one tap:
+              </div>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {recentOrder.items.map((item, idx) => (
+                <button
+                  key={`${item.productSlug}_${idx}`}
+                  type="button"
+                  onClick={() => handleBuyAgainItem(item.productSlug, item.packLabel)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    minHeight: "40px",
+                    padding: "6px 12px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.brandNavy}`,
+                    backgroundColor: dffColors.champagne,
+                    color: dffColors.brandNavy,
+                    fontWeight: 600,
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <RotateCcw size={14} /> Reorder {item.productName} ({item.packLabel})
+                </button>
+              ))}
+              <Link
+                href={
+                  recentOrder.trackingToken
+                    ? `/track?token=${encodeURIComponent(recentOrder.trackingToken)}`
+                    : "/account"
+                }
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  minHeight: "40px",
+                  padding: "0 12px",
+                  borderRadius: "6px",
+                  border: `1px solid ${dffColors.border}`,
+                  backgroundColor: dffColors.ivory,
+                  fontSize: "0.8125rem",
+                  fontWeight: 600,
+                }}
+              >
+                Track Order
+              </Link>
+            </div>
+          </section>
+        )}
+
+        {/* Public Offer Banners (Live from /v1/promotions/public?placement=homepage or fallback) */}
         <section
           aria-label="Current Offers"
           style={{
@@ -97,21 +251,41 @@ export default function StorefrontHomePage() {
             marginBottom: "28px",
           }}
         >
-          <OfferBanner
-            mode="text-only"
-            badge="Text-Only Offer (C02)"
-            headline="10% off your first order (up to ₹250)"
-            terms="Valid on carts ₹500 and above. Server-validated in integer paise at cart & checkout."
-            code="WELCOME10"
-          />
-          <OfferBanner
-            mode="with-image"
-            badge="Campaign Visual (C01)"
-            headline="Flat ₹150 off Festive & Pantry Packs"
-            terms="Valid on orders ₹1,200+. Terms remain readable text; never baked solely into images."
-            code="FESTIVE150"
-            imageCaption="Jaipur & Jodhpur Harvest Gifting Edition"
-          />
+          {offers && offers.length > 0 ? (
+            offers.map((o) => (
+              <OfferBanner
+                key={o.code}
+                mode={o.creative.mode}
+                badge={o.creative.mode === "with-image" ? "Campaign Visual (C01)" : "Text-Only Offer (C02)"}
+                headline={o.creative.headline}
+                terms={o.creative.terms}
+                code={o.code}
+                imageCaption={o.creative.alt_text}
+                focalPointX={o.creative.focal_point_x}
+                focalPointY={o.creative.focal_point_y}
+                bgHex={o.creative.bg_hex}
+                textHex={o.creative.text_hex}
+              />
+            ))
+          ) : (
+            <>
+              <OfferBanner
+                mode="text-only"
+                badge="Text-Only Offer (C02)"
+                headline="10% off your first order (up to ₹250)"
+                terms="Valid on carts ₹500 and above. Server-validated in integer paise at cart & checkout."
+                code="WELCOME10"
+              />
+              <OfferBanner
+                mode="with-image"
+                badge="Campaign Visual (C01)"
+                headline="Flat ₹150 off Festive & Pantry Packs"
+                terms="Valid on orders ₹1,200+. Terms remain readable text; never baked solely into images."
+                code="FESTIVE150"
+                imageCaption="Jaipur & Jodhpur Harvest Gifting Edition"
+              />
+            </>
+          )}
         </section>
 
         {/* Category Filter Pills & Bestsellers Grid */}
@@ -133,7 +307,7 @@ export default function StorefrontHomePage() {
               </p>
             </div>
             <div role="tablist" aria-label="Category filter" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-              {CATEGORIES.map((cat) => {
+              {categories.map((cat) => {
                 const active = selectedCategory === cat;
                 return (
                   <button

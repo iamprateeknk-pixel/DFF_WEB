@@ -1,13 +1,14 @@
 "use client";
 
-import { use, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { ProductTile } from "@/components/ProductTile";
-import { computePer100gPaise, SYNTHETIC_PRODUCTS } from "@/lib/catalogue";
+import { computePer100gPaise, SYNTHETIC_PRODUCTS, type StorefrontProduct } from "@/lib/catalogue";
 import { COLLECTION_META } from "@/lib/collections";
+import { fetchStorefrontCatalogue } from "@/lib/api-client";
 
 type SortMode = "featured" | "price_asc" | "price_desc" | "per100g_asc";
 
@@ -20,16 +21,23 @@ export default function CollectionPage({
   const meta = COLLECTION_META[slug] ?? {
     slug,
     title: slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-    categoryMatch: null,
+    categoryMatch: slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
     description: "Graded Dry Fruit Farm collection — browse freely without PIN entry.",
   };
 
+  const [allProducts, setAllProducts] = useState<StorefrontProduct[]>(SYNTHETIC_PRODUCTS);
   const [sortBy, setSortBy] = useState<SortMode>("featured");
   const [inStockOnly, setInStockOnly] = useState(false);
 
+  useEffect(() => {
+    void fetchStorefrontCatalogue().then(setAllProducts);
+  }, []);
+
   const products = useMemo(() => {
-    let list = SYNTHETIC_PRODUCTS.filter(
-      (p) => !meta.categoryMatch || p.category === meta.categoryMatch,
+    let list = allProducts.filter(
+      (p) =>
+        !meta.categoryMatch ||
+        p.category.toLowerCase() === meta.categoryMatch.toLowerCase(),
     );
     if (inStockOnly) {
       list = list.filter((p) => p.variants.some((v) => v.availableQty > 0));
@@ -50,7 +58,7 @@ export default function CollectionPage({
       });
     }
     return sorted;
-  }, [meta.categoryMatch, inStockOnly, sortBy]);
+  }, [allProducts, meta.categoryMatch, inStockOnly, sortBy]);
 
   return (
     <StorefrontShell>

@@ -24,6 +24,7 @@ export interface CartTotals {
   subtotalPaise: number;
   mrpSavingsPaise: number;
   couponDiscountPaise: number;
+  freeShippingCoupon: boolean;
   estimatedTotalPaise: number;
   grossWeightG: number;
 }
@@ -101,6 +102,19 @@ export function applyCouponCode(
     };
   }
 
+  if (normalized === "FREESHIP") {
+    if (totals.subtotalPaise < 49900) {
+      return {
+        next: state,
+        error: "FREESHIP requires a minimum subtotal of ₹499.00.",
+      };
+    }
+    return {
+      next: { ...state, couponCode: "FREESHIP", version: state.version + 1 },
+      error: null,
+    };
+  }
+
   return {
     next: state,
     error: "Coupon code is not valid or not eligible for this cart.",
@@ -115,10 +129,13 @@ export function calculateCartTotals(state: CartState): CartTotals {
   const grossWeightG = state.lines.reduce((sum, l) => sum + l.grossWeightG * l.quantity, 0);
 
   let couponDiscountPaise = 0;
+  let freeShippingCoupon = false;
   if (state.couponCode === "WELCOME10" && subtotalPaise >= 50000) {
-    couponDiscountPaise = Math.min(Math.round(subtotalPaise * 0.1), 25000); // 10% up to ₹250
+    couponDiscountPaise = Math.min(Math.round(subtotalPaise * 0.1), 25000);
   } else if (state.couponCode === "FESTIVE150" && subtotalPaise >= 120000) {
-    couponDiscountPaise = 15000; // Flat ₹150 off
+    couponDiscountPaise = 15000;
+  } else if (state.couponCode === "FREESHIP" && subtotalPaise >= 49900) {
+    freeShippingCoupon = true;
   }
 
   return {
@@ -127,6 +144,7 @@ export function calculateCartTotals(state: CartState): CartTotals {
     subtotalPaise,
     mrpSavingsPaise,
     couponDiscountPaise,
+    freeShippingCoupon,
     estimatedTotalPaise: Math.max(0, subtotalPaise - couponDiscountPaise),
     grossWeightG,
   };
