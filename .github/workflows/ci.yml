@@ -44,6 +44,9 @@ jobs:
       - name: Unit & Contract Tests
         run: pnpm test
 
+      - name: Database Migration & Seed Dry-Run Verification
+        run: pnpm db:migrate && pnpm db:seed
+
       - name: Build Workspace
         run: pnpm build
 

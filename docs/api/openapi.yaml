@@ -755,3 +755,32 @@ paths:
       security: [{ staffSession: [] }]
       responses:
         "200": { description: Redacted audit events }
+  /v1/admin/finance/quotations/{id}/approve:
+    post:
+      summary: Approve corporate/manual GST quotation (finance.refund_approve + MFA)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Quotation approved }
+  /v1/admin/analytics/profit:
+    get:
+      summary: Read integer-paise contribution margin & profit summary excluding GST (V1.3 Sec 14)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Profit contribution margin summary }
+  /v1/admin/abandoned-carts:
+    get:
+      summary: List identified abandoned carts with explicit marketing consent status (orders.read)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Abandoned cart recovery queue }
+  /v1/admin/abandoned-carts/dispatch:
+    post:
+      summary: Run consent-gated, frequency-capped abandoned cart recovery batch (promotions.approve + MFA)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Recovery batch dispatch results }

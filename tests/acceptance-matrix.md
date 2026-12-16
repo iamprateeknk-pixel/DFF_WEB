@@ -1,7 +1,7 @@
 # Acceptance Test Matrix (P0 / V3 / C) — Executed Automated & Live 3-App Evidence
 
 Source: V1.3 Sections 21, 25, 27 & Annex 07.  
-Verified locally & in CI (`pnpm verify` = **57/57 passing tests across 23 test files**, plus OpenAPI 3.1 contract completeness across 55+ endpoints, SQL migration checksums `0001`–`0002`, and live 3-app E2E smoke verification across Commerce API `:9000`, all 14 Next.js Storefront routes `:3000`, and all 8 live-connected Admin SPA workspaces `:5173`). External live-account staging UAT, real-device Playwright, k6 load, and independent pen-test remain explicit pre-production sign-off gates in [launch-checklist.md](../docs/runbooks/launch-checklist.md).
+Verified locally & in CI (`pnpm db:migrate && pnpm db:seed && pnpm verify` = **59/59 passing tests across 23 test files**, plus OpenAPI 3.1 contract completeness across 59+ endpoints, SQL migration checksums `0001`–`0002`, Annex 07 k6 load script `tests/load/k6-smoke.js`, Annex 07 Playwright E2E spec `tests/e2e/storefront-checkout.spec.ts`, and live 3-app E2E smoke verification across Commerce API `:9000`, all 14 Next.js Storefront routes `:3000`, and all 8 live-connected Admin SPA workspaces `:5173`). External live-account staging UAT, real-device Playwright execution, k6 staging load run, and independent pen-test remain explicit pre-production sign-off gates in [launch-checklist.md](../docs/runbooks/launch-checklist.md).
 
 ## Core P0 Matrix (`T01`–`T13`)
 | ID | Scenario | Automated Evidence | Status |
