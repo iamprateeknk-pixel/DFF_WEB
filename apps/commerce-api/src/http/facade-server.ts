@@ -70,6 +70,8 @@ export interface FacadeDeps {
   otp?: CustomerOtpService;
   cms?: WebsiteStudioService;
   integrationHub?: IntegrationHubRegistry;
+  audit?: import("../modules/audit/audit-service.js").AuditTrailService;
+  pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
   courierPolicies?: CourierPolicyRule[];
   shiprocketWebhookToken?: string;
   allowedCorsOrigins?: string[];

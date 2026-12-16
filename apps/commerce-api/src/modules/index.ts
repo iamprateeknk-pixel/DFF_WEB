@@ -32,3 +32,4 @@ export * from "./gifting/gifting-service.js";
 export * from "./omnichannel/erp-sync-service.js";
 export * from "./integration-hub/outbox-worker.js";
 export * from "./catalogue/csv-import.js";
+export * from "./audit/audit-service.js";

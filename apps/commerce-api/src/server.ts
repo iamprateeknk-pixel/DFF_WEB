@@ -7,8 +7,11 @@ import { BrandedTrackingService } from "./modules/fulfillment/tracking-service.j
 import { WarehouseFulfillmentService } from "./modules/fulfillment/warehouse-service.js";
 import { CustomerOtpService } from "./modules/crm/otp-service.js";
 import { WebsiteStudioService } from "./modules/cms/website-studio-service.js";
+import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
+import { runMigrationsUp } from "./db/migration-runner.js";
+import { createPgPoolFromEnv, DffPostgresRepository } from "./db/pg-repository.js";
 
 /**
  * Runnable HTTP Entrypoint for @dff/commerce-api (port 9000 by default).
@@ -252,6 +255,23 @@ tracking.ingestEvent({
 const warehouse = new WarehouseFulfillmentService();
 const otp = new CustomerOtpService({ secret: process.env.JWT_SECRET });
 const cms = new WebsiteStudioService();
+const audit = new AuditTrailService();
+const pgPool = createPgPoolFromEnv();
+const pgRepository = pgPool ? new DffPostgresRepository(pgPool) : undefined;
+
+if (pgPool && pgRepository) {
+  void pgPool
+    .query("SELECT 1")
+    .then(() => runMigrationsUp(pgPool))
+    .then(() => {
+      audit.attachSink(pgRepository);
+      console.log("[DFFCommerce API] Connected to PostgreSQL & verified extension migrations.");
+    })
+    .catch(() => {
+      console.log("[DFFCommerce API] PostgreSQL unavailable — running with local domain memory store.");
+    });
+}
+
 const integrationHub = new IntegrationHubRegistry();
 integrationHub.register(
   new ConfigurableProviderAdapter({
@@ -305,6 +325,8 @@ const server = createCommerceFacadeServer({
   otp,
   cms,
   integrationHub,
+  audit,
+  pgRepository,
   courierPolicies,
   shiprocketWebhookToken: process.env.SHIPROCKET_WEBHOOK_TOKEN ?? "local-dev-shiprocket-webhook",
   allowedCorsOrigins: corsOrigins,
@@ -316,6 +338,12 @@ server.listen(port, "0.0.0.0", () => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
-    server.close(() => process.exit(0));
+    server.close(() => {
+      if (pgPool) {
+        void pgPool.end().finally(() => process.exit(0));
+      } else {
+        process.exit(0);
+      }
+    });
   });
 }
