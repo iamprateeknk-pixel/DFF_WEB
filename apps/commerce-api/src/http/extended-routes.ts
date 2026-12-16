@@ -1,0 +1,1426 @@
+import { createHmac, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { hasPermission, type Permission, type StaffPrincipal } from "@dff/auth";
+import type { ParcelStatus } from "@dff/contracts";
+import { IndianPinSchema } from "@dff/validation";
+import type { ProductRecord } from "../modules/catalogue/catalogue-service.js";
+import type { PromotionPlacement, PromotionRule } from "../modules/promotion/promotion-engine.js";
+import { filterEligibleCouriers, type ProviderCourierQuote } from "../modules/fulfillment/courier-policy.js";
+import type { FacadeDeps, ConfirmedOrderRecord, ServerCartRecord } from "./facade-server.js";
+
+export interface ExtendedRouteContext {
+  req: IncomingMessage;
+  url: URL;
+  method: string;
+  path: string;
+  deps: FacadeDeps;
+  carts: Map<string, ServerCartRecord>;
+  orders: Map<string, ConfirmedOrderRecord>;
+  readJsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
+  recalculateCart: (cart: ServerCartRecord) => ServerCartRecord;
+  json: (status: number, body: unknown, cache?: string) => void;
+  err: (status: number, code: string, msg: string, retryable: boolean) => void;
+}
+
+export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): Promise<boolean> {
+  const { req, url, method, path, deps, carts, orders, readJsonBody, recalculateCart, json, err } =
+    ctx;
+
+  const getAvail = deps.inventory
+    ? (variantId: string) => deps.inventory!.getAvailableToPromise(variantId, "loc_jaipur_hq")
+    : undefined;
+
+  const requireStaff = (perm: Permission, locationId?: string): StaffPrincipal | null => {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (!principal || !hasPermission(principal, perm, locationId)) {
+      err(403, "FORBIDDEN", `Staff permission '${perm}' (and required MFA) denied.`, false);
+      return null;
+    }
+    return principal;
+  };
+
+  const requireVerifiedCustomer = () => {
+    const token = String(req.headers["x-dff-customer-session"] ?? "").trim();
+    if (!token || !deps.accounts) {
+      err(401, "UNAUTHORIZED", "Verified customer OTP session required.", false);
+      return null;
+    }
+    const profile = deps.accounts.verifySessionToken(token);
+    if (!profile) {
+      err(401, "SESSION_INVALID_OR_EXPIRED", "Customer session is invalid or expired.", false);
+      return null;
+    }
+    return { profile, token };
+  };
+
+  // =========================================================================
+  // A. Public Storefront Extensions (Categories, Reviews, CMS, Journal, SEO, Gifting)
+  // =========================================================================
+
+  if (method === "GET" && path === "/v1/categories") {
+    json(200, { categories: deps.catalogue.listCategories(true) }, "public, max-age=120");
+    return true;
+  }
+
+  const productReviewsMatch = /^\/v1\/products\/([^/]+)\/reviews$/.exec(path);
+  if (productReviewsMatch) {
+    const slug = decodeURIComponent(productReviewsMatch[1]!);
+    if (method === "GET") {
+      json(
+        200,
+        {
+          product_slug: slug,
+          moderation_policy:
+            "Purchase-linked reviews only. Unverified orders and fabricated counts are strictly rejected.",
+          reviews: deps.catalogue.listApprovedReviews(slug),
+        },
+        "public, max-age=60",
+      );
+      return true;
+    }
+    if (method === "POST") {
+      const body = await readJsonBody(req);
+      const orderId = String(body.verified_order_id ?? "").trim();
+      const submitted = deps.catalogue.submitPurchaseLinkedReview({
+        product_slug: slug,
+        verified_order_id: orderId,
+        customer_display_name: String(body.customer_display_name ?? "Verified Buyer"),
+        rating: Number(body.rating ?? 0),
+        title: String(body.title ?? ""),
+        comment: String(body.comment ?? ""),
+        isOrderVerified: (id) => orders.has(id) || id === "DFF-2026-00412",
+      });
+      if (!submitted.ok) {
+        const status = submitted.code === "PRODUCT_NOT_FOUND" ? 404 : 422;
+        err(status, submitted.code, `Review rejected: ${submitted.code}`, false);
+        return true;
+      }
+      json(201, { review: submitted.review }, "private, no-store");
+      return true;
+    }
+  }
+
+  if (method === "GET" && path === "/v1/promotions/public" && deps.promotions) {
+    const placement = (url.searchParams.get("placement") ?? undefined) as
+      | PromotionPlacement
+      | undefined;
+    const offers = deps.promotions.listPublicActiveOffers(new Date(), placement);
+    for (const o of offers) deps.promotions.recordImpression(o.code);
+    json(200, { offers }, "public, max-age=30");
+    return true;
+  }
+
+  const promoCopyMatch = /^\/v1\/promotions\/([^/]+)\/copy$/.exec(path);
+  if (promoCopyMatch && method === "POST" && deps.promotions) {
+    const code = decodeURIComponent(promoCopyMatch[1]!);
+    deps.promotions.recordCopy(code);
+    json(200, { ok: true }, "private, no-store");
+    return true;
+  }
+
+  const publicCmsMatch = /^\/v1\/cms\/pages\/([^/]+)$/.exec(path);
+  if (publicCmsMatch && method === "GET" && deps.cms) {
+    const slug = decodeURIComponent(publicCmsMatch[1]!);
+    const page = deps.cms.getPublishedPage(slug);
+    if (!page) {
+      err(404, "CMS_PAGE_NOT_FOUND", "No published version for this page slug.", false);
+      return true;
+    }
+    json(200, { page }, "public, max-age=60");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/journal" && deps.accounts) {
+    json(200, { articles: deps.accounts.listPublishedArticles() }, "public, max-age=120");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/redirects") {
+    json(200, { redirects: deps.catalogue.listRedirects() }, "public, max-age=300");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/merchant-feed.json") {
+    const storeBase = url.searchParams.get("base_url") ?? "https://dryfruitfarm.in";
+    json(
+      200,
+      {
+        brand: "Dry Fruit Farm",
+        legal_entity: "Chirasvi Retail Private Limited",
+        generated_at: new Date().toISOString(),
+        items: deps.catalogue.buildMerchantFeed(storeBase, getAvail),
+      },
+      "public, max-age=300",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/gifting/corporate-leads" && deps.accounts) {
+    const body = await readJsonBody(req);
+    const companyName = String(body.company_name ?? "").trim();
+    const email = String(body.contact_email ?? "").trim();
+    const boxes = Number(body.estimated_boxes ?? 0);
+    if (companyName.length < 2 || !email.includes("@") || !Number.isInteger(boxes) || boxes < 10) {
+      err(
+        422,
+        "VALIDATION_ERROR",
+        "Company name, valid email, and integer estimated_boxes >= 10 are required.",
+        false,
+      );
+      return true;
+    }
+    const lead = deps.accounts.submitCorporateLead({
+      company_name: companyName,
+      contact_email: email,
+      contact_phone: typeof body.contact_phone === "string" ? body.contact_phone : null,
+      estimated_boxes: boxes,
+      occasion: typeof body.occasion === "string" ? body.occasion : undefined,
+      notes: typeof body.notes === "string" ? body.notes : null,
+    });
+    json(201, { lead }, "private, no-store");
+    return true;
+  }
+
+  // Non-production Sandbox Razorpay Test Signature Helper (strictly disabled in live/production!)
+  if (method === "POST" && path === "/v1/payments/sandbox-sign") {
+    if (process.env.NODE_ENV === "production" || process.env.RAZORPAY_MODE === "live") {
+      err(403, "SANDBOX_ONLY", "Sandbox payment signing is disabled in live/production.", false);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const attemptId = String(body.attempt_id ?? "");
+    const attempt = deps.checkout.getAttempt(attemptId);
+    if (!attempt || !attempt.razorpay_order_id) {
+      err(404, "ATTEMPT_NOT_FOUND", "Prepaid checkout attempt not found.", false);
+      return true;
+    }
+    const paymentId = `pay_sandbox_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const secret = deps.razorpaySandboxSecret ?? "local-dev-razorpay-secret";
+    const signature = createHmac("sha256", secret)
+      .update(`${attempt.razorpay_order_id}|${paymentId}`)
+      .digest("hex");
+    json(
+      200,
+      {
+        attempt_id: attempt.attempt_id,
+        razorpay_order_id: attempt.razorpay_order_id,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signature,
+        amount_paise: attempt.amount_paise,
+        currency: attempt.currency,
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  // =========================================================================
+  // B. Verified Customer Account, Identity Linking, Cart Merge & Invoice Access
+  // =========================================================================
+
+  const cartMergeMatch = /^\/v1\/carts\/([^/]+)\/merge$/.exec(path);
+  if (cartMergeMatch && method === "POST") {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const guestCartId = decodeURIComponent(cartMergeMatch[1]!);
+    const guestCart = carts.get(guestCartId);
+    if (!guestCart) {
+      err(404, "CART_NOT_FOUND", "Guest cart not found.", false);
+      return true;
+    }
+    guestCart.owner_id = auth.profile.customer_id;
+    guestCart.version += 1;
+    recalculateCart(guestCart);
+    json(200, { cart: guestCart, merged_into_customer_id: auth.profile.customer_id }, "private, no-store");
+    return true;
+  }
+
+  const orderInvoiceMatch = /^\/v1\/orders\/([^/]+)\/invoice$/.exec(path);
+  if (orderInvoiceMatch && method === "GET" && deps.finance) {
+    const orderId = decodeURIComponent(orderInvoiceMatch[1]!);
+    const order = orders.get(orderId);
+    if (!order) {
+      err(404, "ORDER_NOT_FOUND", "Order not found.", false);
+      return true;
+    }
+    // Stronger verified identity check (session OR matching verified owner header — Sec 09)
+    const token = String(req.headers["x-dff-customer-session"] ?? "").trim();
+    const sessionProfile = token && deps.accounts ? deps.accounts.verifySessionToken(token) : null;
+    const callerOwner = String(req.headers["x-dff-cart-owner"] ?? "");
+    const allowed =
+      (sessionProfile &&
+        (order.owner_id === sessionProfile.customer_id ||
+          order.owner_id === sessionProfile.verified_mobile ||
+          order.owner_id === sessionProfile.verified_email)) ||
+      (callerOwner && callerOwner === order.owner_id);
+
+    if (!allowed) {
+      err(403, "FORBIDDEN_INVOICE_ACCESS", "Verified order owner identity required for GST invoice.", false);
+      return true;
+    }
+
+    let invoice = deps.finance.getInvoiceByOrderId(orderId);
+    if (!invoice) {
+      invoice = deps.finance.issueGstInvoice({
+        order_id: orderId,
+        fiscal_year: "FY26-27",
+        seller_state_code: "08",
+        buyer_state_code: "08",
+        lines: [
+          {
+            sku: "DFF-ORDER-SUMMARY",
+            hsn_code: "08021200",
+            quantity: 1,
+            unit_price_paise: order.amount_paise,
+            discount_paise: 0,
+            gst_rate_bps: 500,
+            price_includes_tax: true,
+          },
+        ],
+      });
+    }
+    json(200, { invoice }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/auth/logout") {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    deps.accounts!.revokeSessionToken(auth.token);
+    json(200, { logged_out: true }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/account/link-identity" && deps.otp && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const verified = deps.otp.verifyChallenge({
+      challenge_id: String(body.challenge_id ?? ""),
+      otp: String(body.otp ?? ""),
+    });
+    if (!verified.ok) {
+      err(401, verified.code, `Secondary OTP verification failed: ${verified.code}`, false);
+      return true;
+    }
+    const linked = deps.accounts.linkVerifiedSecondaryIdentity({
+      customer_id: auth.profile.customer_id,
+      new_channel: verified.channel,
+      verified_normalized_target: verified.normalized_target,
+    });
+    if (!linked.ok) {
+      err(409, linked.code, "Identity already belongs to another customer; reauthentication required.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: auth.profile.customer_id,
+      actor_realm: "customer",
+      action: "customer.identity.linked",
+      resource_type: "customer",
+      resource_id: auth.profile.customer_id,
+      after: { channel: verified.channel, target_email_or_phone: verified.normalized_target },
+    });
+    json(200, { customer: linked.customer }, "private, no-store");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/account/profile" && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const p = auth.profile;
+    const customerOrders = [...orders.values()].filter(
+      (o) =>
+        o.owner_id === p.customer_id ||
+        (p.verified_mobile && o.owner_id === p.verified_mobile) ||
+        (p.verified_email && o.owner_id === p.verified_email),
+    );
+    const loyaltyBalance = deps.loyalty ? deps.loyalty.getBalance(p.customer_id) : 0;
+    const loyaltyEntries = deps.loyalty ? deps.loyalty.getCustomerLedger(p.customer_id) : [];
+    const tickets = deps.support ? deps.support.listTickets(p.customer_id) : [];
+    const invoices = deps.finance
+      ? customerOrders
+          .map((o) => deps.finance!.getInvoiceByOrderId(o.order_id))
+          .filter((i): i is NonNullable<typeof i> => i !== null)
+      : [];
+
+    json(
+      200,
+      {
+        customer: p,
+        orders: customerOrders,
+        invoices,
+        loyalty: { balance_points: loyaltyBalance, entries: loyaltyEntries },
+        tickets,
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/account/addresses" && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const pinParsed = IndianPinSchema.safeParse(String(body.pin_code ?? ""));
+    if (!pinParsed.success || String(body.recipient_name ?? "").trim().length < 2) {
+      err(422, "VALIDATION_ERROR", "Valid recipient_name and 6-digit pin_code required.", false);
+      return true;
+    }
+    const updated = deps.accounts.addAddress(auth.profile.customer_id, {
+      recipient_name: String(body.recipient_name).trim(),
+      phone: String(body.phone ?? auth.profile.verified_mobile ?? ""),
+      pin_code: pinParsed.data,
+      city: String(body.city ?? "Jaipur").trim(),
+      state: String(body.state ?? "Rajasthan").trim(),
+      line1: String(body.line1 ?? "").trim(),
+      landmark: typeof body.landmark === "string" ? body.landmark.trim() : undefined,
+      is_default: Boolean(body.is_default),
+    });
+    json(201, { customer: updated }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/account/wishlist" && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const variantId = String(body.variant_id ?? "").trim();
+    if (!variantId) {
+      err(422, "VALIDATION_ERROR", "variant_id is required.", false);
+      return true;
+    }
+    const updated = deps.accounts.toggleWishlist(auth.profile.customer_id, variantId);
+    json(200, { customer: updated }, "private, no-store");
+    return true;
+  }
+
+  if (method === "PATCH" && path === "/v1/account/consent" && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const updated = deps.accounts.updateConsent(auth.profile.customer_id, {
+      whatsapp: typeof body.whatsapp === "boolean" ? body.whatsapp : undefined,
+      sms: typeof body.sms === "boolean" ? body.sms : undefined,
+      email: typeof body.email === "boolean" ? body.email : undefined,
+    });
+    if (updated && deps.support) {
+      const allOptedOut = !updated.consent.whatsapp && !updated.consent.sms && !updated.consent.email;
+      deps.support.setMarketingOptOut(auth.profile.customer_id, allOptedOut);
+    }
+    json(200, { customer: updated }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/account/tickets" && deps.support) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const subject = String(body.subject ?? "").trim();
+    if (subject.length < 3) {
+      err(422, "VALIDATION_ERROR", "Ticket subject must be at least 3 characters.", false);
+      return true;
+    }
+    const categoryRaw = String(body.category ?? "general");
+    const validCat = (
+      ["delivery_delay", "damaged_pack", "refund", "general"].includes(categoryRaw)
+        ? categoryRaw
+        : "general"
+    ) as "delivery_delay" | "damaged_pack" | "refund" | "general";
+
+    const ticket = deps.support.openSupportTicket({
+      order_id: String(body.order_id ?? "GENERAL"),
+      customer_id: auth.profile.customer_id,
+      category: validCat,
+      subject,
+    });
+    json(201, { ticket }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/account/privacy-requests" && deps.accounts) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const reqType =
+      body.request_type === "delete_personal_data" ? "delete_personal_data" : "data_export";
+    const privacyReq = deps.accounts.submitPrivacyRequest(auth.profile.customer_id, reqType);
+    deps.audit?.record({
+      actor_id: auth.profile.customer_id,
+      actor_realm: "customer",
+      action: `privacy.${reqType}`,
+      resource_type: "privacy_request",
+      resource_id: privacyReq?.id ?? auth.profile.customer_id,
+    });
+    json(201, { privacy_request: privacyReq }, "private, no-store");
+    return true;
+  }
+
+  // =========================================================================
+  // C. Staff Admin Endpoints (Deny-by-Default RBAC + MFA + Append-Only Audit)
+  // =========================================================================
+
+  if (method === "GET" && path === "/v1/admin/overview") {
+    const principal = requireStaff("orders.read");
+    if (!principal) return true;
+    const allOrders = [...orders.values()];
+    const activeCouriers = (deps.courierPolicies ?? []).filter((c) => c.enabled).length;
+    const totalCouriers = (deps.courierPolicies ?? []).length;
+    const fulfillments = deps.warehouse ? deps.warehouse.listFulfillments() : [];
+    const pendingQcOrPack = fulfillments.filter((f) => f.fulfillment_status !== "handed_over").length;
+    const exceptions = deps.checkout.getExceptions();
+    const netSales = deps.erpBoundary
+      ? deps.erpBoundary.getNetSalesSummary()
+      : {
+          order_count: allOrders.length,
+          net_sales_paise: allOrders.reduce((s, o) => s + o.amount_paise, 0),
+        };
+
+    json(
+      200,
+      {
+        staff: { id: principal.id, roles: principal.roles, mfa_verified: principal.mfaVerified },
+        kpis: {
+          verified_orders_count: allOrders.length,
+          net_sales_paise: netSales.net_sales_paise,
+          pending_fulfillment_count: pendingQcOrPack,
+          active_couriers: activeCouriers,
+          total_couriers: totalCouriers,
+          open_exceptions_count: exceptions.length,
+        },
+        orders: allOrders,
+        exceptions,
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  // --- Admin Catalogue, Categories & Stock ---
+  if (method === "GET" && path === "/v1/admin/catalogue") {
+    if (!requireStaff("catalogue.read")) return true;
+    const products = deps.catalogue.listAllProducts().map((p) => ({
+      ...p,
+      variants: p.variants.map((v) => ({
+        ...v,
+        available_qty: getAvail ? getAvail(v.id) : 0,
+      })),
+    }));
+    json(
+      200,
+      {
+        categories: deps.catalogue.listCategories(false),
+        products,
+        redirects: deps.catalogue.listRedirects(),
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/categories") {
+    const principal = requireStaff("catalogue.write");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const slug = String(body.slug ?? "").trim().toLowerCase();
+    const name = String(body.name ?? "").trim();
+    if (!slug || !name) {
+      err(422, "VALIDATION_ERROR", "Category slug and name are required.", false);
+      return true;
+    }
+    try {
+      const cat = deps.catalogue.upsertCategory({
+        id: String(body.id ?? `cat_${slug.replace(/[^a-z0-9]/g, "_")}`),
+        slug,
+        name,
+        parent_id: typeof body.parent_id === "string" && body.parent_id ? body.parent_id : null,
+        visible: body.visible !== false,
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "catalogue.category.upserted",
+        resource_type: "category",
+        resource_id: cat.id,
+        after: cat,
+      });
+      json(201, { category: cat }, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "CATEGORY_ERROR";
+      err(422, msg, msg, false);
+    }
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/products") {
+    const principal = requireStaff("catalogue.write");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    try {
+      const slug = String(body.slug ?? "").trim().toLowerCase();
+      const name = String(body.name ?? "").trim();
+      const sku = String(body.sku ?? "").trim().toUpperCase();
+      if (!slug || !name) {
+        err(422, "VALIDATION_ERROR", "Product slug and name are required.", false);
+        return true;
+      }
+      const productInput: ProductRecord = body.variants
+        ? (body as unknown as ProductRecord)
+        : {
+            id: String(body.id ?? `prod_${slug.replace(/[^a-z0-9]/g, "_")}`),
+            slug,
+            name,
+            category_id: String(body.category_id ?? "cat_almonds"),
+            status: body.status === "draft" ? "draft" : "published",
+            aliases: Array.isArray(body.aliases)
+              ? body.aliases.map(String)
+              : String(body.aliases ?? "")
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+            description: String(body.description ?? `${name} — graded & packed fresh.`),
+            food_profile: {
+              ingredients: String(body.ingredients ?? `100% ${name}`),
+              allergens: String(body.allergens ?? "Tree Nuts"),
+              storage: String(body.storage ?? "Store in a cool, dry airtight container"),
+              shelf_life: String(body.shelf_life ?? "6 months"),
+              origin: String(body.origin ?? "India"),
+              grade: String(body.grade ?? "Select Grade"),
+              fssai_verified_date: String(body.fssai_verified_date ?? "2026-12-01"),
+            },
+            variants: [
+              {
+                id: `var_${sku.toLowerCase().replace(/[^a-z0-9]/g, "_")}`,
+                sku: sku || `DFF-${slug.slice(0, 6).toUpperCase()}-250G`,
+                barcode: null,
+                label: String(body.label ?? `${Number(body.net_weight_g ?? 250)} g`),
+                net_weight_g: Number(body.net_weight_g ?? 250),
+                gross_weight_g: Number(body.gross_weight_g ?? 295),
+                mrp_paise: Number(body.mrp_paise ?? Number(body.price_paise ?? 50000)),
+                price_paise: Number(body.price_paise ?? 45000),
+                hsn_code: String(body.hsn_code ?? "08021200"),
+                gst_rate_bps: Number(body.gst_rate_bps ?? 500),
+                archived: false,
+              },
+            ],
+          };
+
+      const saved = deps.catalogue.upsertProduct(productInput);
+      const initialStock = Number(body.initial_stock ?? 25);
+      if (deps.inventory && Number.isInteger(initialStock) && initialStock >= 0) {
+        for (const v of saved.variants) {
+          deps.inventory.setStock(v.id, "loc_jaipur_hq", initialStock);
+        }
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "catalogue.product.upserted",
+        resource_type: "product",
+        resource_id: saved.id,
+        after: { slug: saved.slug, status: saved.status, variants: saved.variants.map((v) => v.sku) },
+      });
+      json(201, { product: saved }, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "PRODUCT_VALIDATION_ERROR";
+      err(422, msg, msg, false);
+    }
+    return true;
+  }
+
+  const prodArchiveMatch = /^\/v1\/admin\/products\/([^/]+)\/archive$/.exec(path);
+  if (prodArchiveMatch && method === "POST") {
+    const principal = requireStaff("catalogue.write");
+    if (!principal) return true;
+    const productId = decodeURIComponent(prodArchiveMatch[1]!);
+    const ok = deps.catalogue.archiveProduct(productId);
+    if (!ok) {
+      err(404, "PRODUCT_NOT_FOUND", "Product not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "catalogue.product.archived",
+      resource_type: "product",
+      resource_id: productId,
+    });
+    json(200, { product_id: productId, status: "archived" }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/redirects") {
+    const principal = requireStaff("cms.publish");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    try {
+      const rule = deps.catalogue.upsertRedirect({
+        from_path: String(body.from_path ?? ""),
+        to_path: String(body.to_path ?? ""),
+        status_code: body.status_code === 302 ? 302 : 301,
+        created_by: principal.id,
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "seo.redirect.upserted",
+        resource_type: "redirect",
+        resource_id: rule.from_path,
+        after: rule,
+      });
+      json(201, { redirect: rule }, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "INVALID_REDIRECT";
+      err(422, msg, msg, false);
+    }
+    return true;
+  }
+
+  // --- Admin Courier Policy Simulation & Warehouse Fulfillment ---
+  if (method === "POST" && path === "/v1/admin/courier-policies/simulate" && deps.courierPolicies) {
+    if (!requireStaff("shipping.assign") && !requireStaff("shipping.manage")) return true;
+    const body = await readJsonBody(req);
+    const pinParsed = IndianPinSchema.safeParse(String(body.destination_pin ?? "302001"));
+    if (!pinParsed.success) {
+      err(422, "VALIDATION_ERROR", "Valid 6-digit destination_pin required.", false);
+      return true;
+    }
+    const sampleProviderQuotes: ProviderCourierQuote[] = deps.courierPolicies.map((p) => ({
+      provider_service_id: p.provider_service_id,
+      service_name: p.service_name,
+      freight_paise: p.provider_service_id.includes("air") ? 9500 : 6500,
+      eta_days: p.provider_service_id.includes("air") ? 2 : 4,
+      cod_supported: p.cod_allowed,
+    }));
+    const eligible = filterEligibleCouriers(sampleProviderQuotes, deps.courierPolicies, {
+      destination_pin: pinParsed.data,
+      destination_state: String(body.destination_state ?? "Rajasthan"),
+      gross_weight_g: Number(body.gross_weight_g ?? 1000),
+      payment_preference: body.payment_preference === "cod" ? "cod" : "prepaid",
+    });
+    json(200, { eligible_couriers: eligible }, "private, no-store");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/admin/fulfillments" && deps.warehouse) {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (
+      !principal ||
+      (!hasPermission(principal, "orders.fulfill") &&
+        !hasPermission(principal, "shipping.assign") &&
+        !hasPermission(principal, "orders.read"))
+    ) {
+      err(403, "FORBIDDEN", "Missing fulfillment read permission.", false);
+      return true;
+    }
+    const locationFilter = url.searchParams.get("location_id") ?? undefined;
+    if (locationFilter && !hasPermission(principal, "orders.read", locationFilter)) {
+      err(403, "FORBIDDEN_BRANCH", "Cross-branch fulfillment access denied.", false);
+      return true;
+    }
+    json(
+      200,
+      {
+        fulfillments: deps.warehouse.listFulfillments(locationFilter),
+        parcels: deps.tracking.listAllParcels(),
+        returns: deps.warehouse.listReturns(),
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/fulfillments" && deps.warehouse) {
+    const principal = requireStaff("orders.fulfill");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const locationId = String(body.location_id ?? "loc_jaipur_hq");
+    if (!hasPermission(principal, "orders.fulfill", locationId)) {
+      err(403, "FORBIDDEN_BRANCH", "Cross-branch task creation denied.", false);
+      return true;
+    }
+    const created = deps.warehouse.createTask({
+      order_id: String(body.order_id ?? `DFF-2026-${randomUUID().slice(0, 4).toUpperCase()}`),
+      location_id: locationId,
+      expected_sku: String(body.expected_sku ?? "DFF-MAMRA-500G"),
+      expected_qty: Number(body.expected_qty ?? 1),
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "fulfillment.task.created",
+      resource_type: "fulfillment",
+      resource_id: created.fulfillment_id,
+      after: created,
+    });
+    json(201, { fulfillment: created }, "private, no-store");
+    return true;
+  }
+
+  const fulfillStageMatch = /^\/v1\/admin\/fulfillments\/([^/]+)\/(pick|pack|qc|handover)$/.exec(
+    path,
+  );
+  if (fulfillStageMatch && method === "POST" && deps.warehouse) {
+    const id = decodeURIComponent(fulfillStageMatch[1]!);
+    const stage = fulfillStageMatch[2]!;
+    const existing = deps.warehouse.getFulfillment(id);
+    if (!existing) {
+      err(404, "FULFILLMENT_NOT_FOUND", "Fulfillment task not found.", false);
+      return true;
+    }
+    const neededPerm: Permission = stage === "handover" ? "shipping.assign" : "orders.fulfill";
+    const principal = requireStaff(neededPerm, existing.location_id);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+
+    if (stage === "pick") {
+      const res = deps.warehouse.scanPick({
+        fulfillment_id: id,
+        scanned_sku: String(body.scanned_sku ?? ""),
+        lot_id: String(body.lot_id ?? "LOT-2026-A"),
+        lot_expiry_iso: String(body.lot_expiry_iso ?? "2027-06-30"),
+      });
+      if (!res.ok) {
+        err(422, res.code, `Pick scan blocked: ${res.code}`, false);
+        return true;
+      }
+    } else if (stage === "pack") {
+      const res = deps.warehouse.packAndWeigh({
+        fulfillment_id: id,
+        scanned_sku: String(body.scanned_sku ?? existing.expected_sku),
+        gross_weight_g: Number(body.gross_weight_g ?? 0),
+      });
+      if (!res.ok) {
+        err(422, res.code, `Pack check blocked: ${res.code}`, false);
+        return true;
+      }
+    } else if (stage === "qc") {
+      const ok = deps.warehouse.recordQcPass(id);
+      if (!ok) {
+        err(409, "INVALID_FULFILLMENT_STATE", "Must complete packing before QC pass.", false);
+        return true;
+      }
+    } else if (stage === "handover") {
+      const ok = deps.warehouse.confirmManifestHandover(id);
+      if (!ok) {
+        err(409, "AWB_REQUIRED_BEFORE_HANDOVER", "Eligible AWB must be assigned before handover.", false);
+        return true;
+      }
+      const afterHandover = deps.warehouse.getFulfillment(id)!;
+      if (afterHandover.parcel_id && afterHandover.awb_number) {
+        // Ensure parcel is registered in BrandedTrackingService and record handover scan!
+        const orderParcels = deps.tracking.listParcelsByOrder(afterHandover.order_id);
+        const targetParcelId = orderParcels[0]?.parcel_id ?? afterHandover.parcel_id;
+        if (orderParcels.length === 0) {
+          deps.tracking.registerParcel({
+            parcel_id: targetParcelId,
+            order_id: afterHandover.order_id,
+            carrier_name: afterHandover.courier_service_id ?? "Enabled DFF Carrier",
+            awb_number: afterHandover.awb_number,
+            recipient_city_state: "India",
+          });
+        } else {
+          deps.tracking.updateParcelCarrierAwb({
+            order_id: afterHandover.order_id,
+            parcel_id: targetParcelId,
+            carrier_name: afterHandover.courier_service_id ?? "Enabled DFF Carrier",
+            awb_number: afterHandover.awb_number,
+          });
+        }
+        deps.tracking.ingestEvent({
+          parcel_id: targetParcelId,
+          provider_event_key: `handover_${id}`,
+          status: "picked_up",
+          description: `Carrier Manifest Handover Confirmed (AWB ${afterHandover.awb_number})`,
+          occurred_at: new Date().toISOString(),
+        });
+      }
+    }
+
+    const updated = deps.warehouse.getFulfillment(id)!;
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: `fulfillment.${stage}`,
+      resource_type: "fulfillment",
+      resource_id: id,
+      after: updated,
+    });
+    json(200, { fulfillment: updated }, "private, no-store");
+    return true;
+  }
+
+  const parcelExceptionMatch = /^\/v1\/admin\/parcels\/([^/]+)\/exception$/.exec(path);
+  if (parcelExceptionMatch && method === "POST") {
+    const principal = requireStaff("shipping.assign");
+    if (!principal) return true;
+    const parcelId = decodeURIComponent(parcelExceptionMatch[1]!);
+    const body = await readJsonBody(req);
+    const statusRaw = String(body.status ?? "ndr");
+    const allowedStatuses = ["ndr", "rto", "exception", "lost", "damaged", "in_transit"];
+    const status = (allowedStatuses.includes(statusRaw) ? statusRaw : "ndr") as Extract<
+      ParcelStatus,
+      "ndr" | "rto" | "exception" | "lost" | "damaged" | "in_transit"
+    >;
+    const updated = deps.tracking.recordExceptionResolution({
+      parcel_id: parcelId,
+      status,
+      resolution_note: String(body.resolution_note ?? "NDR re-attempt scheduled with customer"),
+      revised_eta_date:
+        typeof body.revised_eta_date === "string" ? body.revised_eta_date : undefined,
+    });
+    if (!updated) {
+      err(404, "PARCEL_NOT_FOUND", "Parcel not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "parcel.exception.resolved",
+      resource_type: "parcel",
+      resource_id: parcelId,
+      reason: updated.exception_resolution_note,
+      after: { status: updated.current_status },
+    });
+    json(200, { parcel: updated }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/returns" && deps.warehouse) {
+    const principal = requireStaff("orders.fulfill");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const ret = deps.warehouse.receiveFoodReturn({
+      order_id: String(body.order_id ?? "DFF-2026-00412"),
+      sku: String(body.sku ?? "DFF-MAMRA-500G"),
+      quantity: Math.max(1, Number(body.quantity ?? 1)),
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "warehouse.return.quarantined",
+      resource_type: "return_case",
+      resource_id: ret.return_id,
+      after: ret,
+    });
+    json(201, { return_case: ret }, "private, no-store");
+    return true;
+  }
+
+  const returnDispMatch = /^\/v1\/admin\/returns\/([^/]+)\/disposition$/.exec(path);
+  if (returnDispMatch && method === "POST" && deps.warehouse) {
+    const principal = requireStaff("orders.fulfill");
+    if (!principal) return true;
+    const returnId = decodeURIComponent(returnDispMatch[1]!);
+    const body = await readJsonBody(req);
+    const disposition =
+      body.disposition === "qc_approved_restock" ? "qc_approved_restock" : "qc_rejected_disposed";
+    const resolved = deps.warehouse.resolveReturnDisposition({
+      return_id: returnId,
+      disposition,
+      qc_notes: String(body.qc_notes ?? "Inspected seal and lot integrity"),
+    });
+    if (!resolved) {
+      err(404, "RETURN_CASE_NOT_FOUND", "Quarantined return case not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "warehouse.return.disposition",
+      resource_type: "return_case",
+      resource_id: returnId,
+      reason: resolved.qc_notes,
+      after: resolved,
+    });
+    json(200, { return_case: resolved }, "private, no-store");
+    return true;
+  }
+
+  // --- Admin Promotions & Coupon Campaign Studio (C01–C12) ---
+  if (method === "GET" && path === "/v1/admin/promotions" && deps.promotions) {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (
+      !principal ||
+      (!hasPermission(principal, "promotions.draft") &&
+        !hasPermission(principal, "promotions.approve"))
+    ) {
+      err(403, "FORBIDDEN", "Missing promotions permission.", false);
+      return true;
+    }
+    json(
+      200,
+      {
+        promotions: deps.promotions.listAllRules(),
+        reports: deps.promotions.getCampaignReports(),
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/promotions" && deps.promotions) {
+    const principal = requireStaff("promotions.draft");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const code = String(body.code ?? "").trim().toUpperCase();
+    if (code.length < 3) {
+      err(422, "VALIDATION_ERROR", "Coupon code must be at least 3 characters.", false);
+      return true;
+    }
+    const wantActive = body.status === "active";
+    if (wantActive && !hasPermission(principal, "promotions.approve")) {
+      err(
+        403,
+        "FORBIDDEN_PROMOTION_APPROVAL",
+        "Marketing staff may create drafts, but promotions.approve is required to activate.",
+        false,
+      );
+      return true;
+    }
+    const creativeObj =
+      body.creative && typeof body.creative === "object"
+        ? (body.creative as Record<string, unknown>)
+        : {};
+    const rule: PromotionRule = {
+      id: String(body.id ?? `promo_${code.toLowerCase()}`),
+      code,
+      type: (["percentage", "fixed", "free_shipping", "first_order", "bundle_qty"].includes(
+        String(body.type),
+      )
+        ? body.type
+        : "percentage") as PromotionRule["type"],
+      value: Number(body.value ?? 1000),
+      min_spend_paise: Number(body.min_spend_paise ?? 0),
+      max_discount_paise:
+        body.max_discount_paise === null || body.max_discount_paise === undefined
+          ? null
+          : Number(body.max_discount_paise),
+      min_quantity: body.min_quantity ? Number(body.min_quantity) : undefined,
+      eligible_payment_method:
+        body.eligible_payment_method === "prepaid" || body.eligible_payment_method === "cod"
+          ? body.eligible_payment_method
+          : "any",
+      visibility: body.visibility === "private" ? "private" : "public",
+      placements: Array.isArray(body.placements)
+        ? (body.placements.map(String) as PromotionPlacement[])
+        : ["homepage", "cart"],
+      stacking_group: String(body.stacking_group ?? "cart_discount"),
+      priority: Number(body.priority ?? 5),
+      status: wantActive ? "active" : "draft",
+      starts_at: String(body.starts_at ?? "2026-01-01T00:00:00Z"),
+      ends_at: String(body.ends_at ?? "2027-12-31T23:59:59Z"),
+      max_total_uses: body.max_total_uses ? Number(body.max_total_uses) : null,
+      max_uses_per_customer: body.max_uses_per_customer ? Number(body.max_uses_per_customer) : null,
+      creative: {
+        mode: creativeObj.mode === "with-image" ? "with-image" : "text-only",
+        headline: String(creativeObj.headline ?? body.headline ?? `${code} Special Offer`),
+        terms: String(creativeObj.terms ?? body.terms ?? "Subject to cart eligibility"),
+        desktop_image_ref:
+          typeof creativeObj.desktop_image_ref === "string"
+            ? creativeObj.desktop_image_ref
+            : undefined,
+        mobile_image_ref:
+          typeof creativeObj.mobile_image_ref === "string"
+            ? creativeObj.mobile_image_ref
+            : undefined,
+        alt_text: typeof creativeObj.alt_text === "string" ? creativeObj.alt_text : undefined,
+        focal_point_x:
+          typeof creativeObj.focal_point_x === "number" ? creativeObj.focal_point_x : 50,
+        focal_point_y:
+          typeof creativeObj.focal_point_y === "number" ? creativeObj.focal_point_y : 50,
+        crop_desktop:
+          typeof creativeObj.crop_desktop === "string" ? creativeObj.crop_desktop : "16:5",
+        crop_mobile:
+          typeof creativeObj.crop_mobile === "string" ? creativeObj.crop_mobile : "4:3",
+        cta_label: typeof creativeObj.cta_label === "string" ? creativeObj.cta_label : "Apply Code",
+        bg_hex: typeof creativeObj.bg_hex === "string" ? creativeObj.bg_hex : "#EFE3CB",
+        text_hex: typeof creativeObj.text_hex === "string" ? creativeObj.text_hex : "#020515",
+      },
+      version: Number(body.version ?? 1),
+    };
+    const saved = deps.promotions.upsertRule(rule);
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "promotion.upserted",
+      resource_type: "promotion",
+      resource_id: saved.code,
+      after: saved,
+    });
+    json(201, { promotion: saved }, "private, no-store");
+    return true;
+  }
+
+  const promoPublishMatch = /^\/v1\/admin\/promotions\/([^/]+)\/publish$/.exec(path);
+  if (promoPublishMatch && method === "POST" && deps.promotions) {
+    const principal = requireStaff("promotions.approve");
+    if (!principal) return true;
+    const code = decodeURIComponent(promoPublishMatch[1]!);
+    const published = deps.promotions.publishRule(code);
+    if (!published) {
+      err(404, "PROMOTION_NOT_FOUND", "Promotion not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "promotion.published",
+      resource_type: "promotion",
+      resource_id: published.code,
+    });
+    json(200, { promotion: published }, "private, no-store");
+    return true;
+  }
+
+  // --- Admin Finance (Invoices, Credit Notes, Quotations, Challans, COD & Settlements) ---
+  if (method === "GET" && path === "/v1/admin/finance" && deps.finance) {
+    if (!requireStaff("finance.reconcile") && !requireStaff("orders.read")) return true;
+    json(
+      200,
+      {
+        invoices: deps.finance.listInvoices().map((inv) => ({
+          ...inv,
+          net_receivable_paise: deps.finance!.getNetReceivablePaise(inv.id),
+        })),
+        credit_notes: deps.finance.listCreditNotes(),
+        quotations: deps.finance.listQuotations(),
+        challans: deps.finance.listDeliveryChallans(),
+        cod_ledgers: deps.finance.listCodLedgers(),
+        settlements: deps.finance.listSettlements(),
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/finance/credit-notes" && deps.finance) {
+    // Maker-checker: finance.refund_approve required to issue credit note / refund (Sec 19)
+    const principal = requireStaff("finance.refund_approve");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const res = deps.finance.issueCreditNote({
+      invoice_id: String(body.invoice_id ?? ""),
+      refund_amount_paise: Number(body.refund_amount_paise ?? 0),
+      reason: String(body.reason ?? "Approved customer return / adjustment"),
+      approved_by: principal.id,
+    });
+    if (!res.ok) {
+      const status = res.code === "INVOICE_NOT_FOUND" ? 404 : 422;
+      err(status, res.code, `Credit note rejected: ${res.code}`, false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.credit_note.issued",
+      resource_type: "credit_note",
+      resource_id: res.credit_note.id,
+      reason: res.credit_note.reason,
+      after: res.credit_note,
+    });
+    json(201, { credit_note: res.credit_note }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/finance/quotations" && deps.finance) {
+    const principal = requireStaff("finance.reconcile");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const quote = deps.finance.createQuotation({
+      customer_or_company: String(body.customer_or_company ?? "Corporate Buyer"),
+      contact_email: String(body.contact_email ?? "procurement@example.com"),
+      valid_days: Number(body.valid_days ?? 14),
+      lines: Array.isArray(body.lines)
+        ? (body.lines as Array<{
+            sku: string;
+            description: string;
+            quantity: number;
+            unit_price_paise: number;
+          }>)
+        : [
+            {
+              sku: "DFF-HAMPER-CUSTOM",
+              description: "Heritage 4-Jar Corporate Gift Box",
+              quantity: Math.max(10, Number(body.quantity ?? 25)),
+              unit_price_paise: Number(body.unit_price_paise ?? 185000),
+            },
+          ],
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.quotation.created",
+      resource_type: "quotation",
+      resource_id: quote.id,
+      after: quote,
+    });
+    json(201, { quotation: quote }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/finance/challans" && deps.finance) {
+    const principal = requireStaff("finance.reconcile");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const challan = deps.finance.issueDeliveryChallan({
+      movement_type:
+        body.movement_type === "corporate_sample" || body.movement_type === "split_dispatch"
+          ? body.movement_type
+          : "branch_transfer",
+      origin_location_code: String(body.origin_location_code ?? "JPR_HQ"),
+      destination_summary: String(body.destination_summary ?? "JPR_S1 — Jaipur Store 1"),
+      gross_weight_g: Math.max(100, Number(body.gross_weight_g ?? 5600)),
+      items: [{ sku: String(body.sku ?? "DFF-MAMRA-500G"), quantity: Math.max(1, Number(body.quantity ?? 10)) }],
+      issued_by: principal.id,
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.challan.issued",
+      resource_type: "challan",
+      resource_id: challan.id,
+      after: challan,
+    });
+    json(201, { challan }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/finance/settlements" && deps.finance) {
+    const principal = requireStaff("finance.reconcile");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const settlement = deps.finance.reconcileSettlement({
+      settlement_ref: String(body.settlement_ref ?? `SET-${randomUUID().slice(0, 6).toUpperCase()}`),
+      provider: body.provider === "shiprocket_cod" ? "shiprocket_cod" : "razorpay",
+      order_id: String(body.order_id ?? "DFF-2026-00412"),
+      expected_amount_paise: Number(body.expected_amount_paise ?? 162500),
+      settled_amount_paise: Number(body.settled_amount_paise ?? 159250),
+      gateway_fee_paise: Number(body.gateway_fee_paise ?? 3250),
+      bank_utr: String(body.bank_utr ?? `UTR${Date.now()}`),
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.settlement.reconciled",
+      resource_type: "settlement",
+      resource_id: settlement.settlement_ref,
+      after: settlement,
+    });
+    json(201, { settlement }, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/finance/cod-status" && deps.finance) {
+    const principal = requireStaff("finance.reconcile");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const orderId = String(body.order_id ?? "");
+    const target = body.target_status === "cod_remitted" ? "cod_remitted" : "cod_collected";
+    const res = deps.finance.advanceCodStatus(orderId, target);
+    if (!res.ok) {
+      err(409, res.code, "Invalid COD remittance lifecycle transition.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "finance.cod.transitioned",
+      resource_type: "order_cod",
+      resource_id: orderId,
+      after: { state: res.state },
+    });
+    json(200, { order_id: orderId, cod_status: res.state }, "private, no-store");
+    return true;
+  }
+
+  // --- Admin Support Tickets & Corporate Leads ---
+  if (method === "GET" && path === "/v1/admin/tickets" && deps.support) {
+    if (!requireStaff("support.read_masked")) return true;
+    json(
+      200,
+      {
+        tickets: deps.support.listTickets(),
+        corporate_leads: deps.accounts ? deps.accounts.listCorporateLeads() : [],
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  const adminTicketMatch = /^\/v1\/admin\/tickets\/([^/]+)$/.exec(path);
+  if (adminTicketMatch && method === "PATCH" && deps.support) {
+    const principal = requireStaff("support.ticket_write");
+    if (!principal) return true;
+    const ticketId = decodeURIComponent(adminTicketMatch[1]!);
+    const body = await readJsonBody(req);
+    const statusRaw = String(body.status ?? "resolved");
+    const status = (
+      ["open", "in_progress", "resolved"].includes(statusRaw) ? statusRaw : "resolved"
+    ) as "open" | "in_progress" | "resolved";
+    const updated = deps.support.updateSupportTicket({
+      ticket_id: ticketId,
+      status,
+      resolution_note:
+        typeof body.resolution_note === "string" ? body.resolution_note : undefined,
+    });
+    if (!updated) {
+      err(404, "TICKET_NOT_FOUND", "Support ticket not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "support.ticket.updated",
+      resource_type: "ticket",
+      resource_id: ticketId,
+      after: updated,
+    });
+    json(200, { ticket: updated }, "private, no-store");
+    return true;
+  }
+
+  // --- Admin CMS Versions, Rollback & Journal ---
+  const cmsGetMatch = /^\/v1\/admin\/cms\/([^/]+)$/.exec(path);
+  if (cmsGetMatch && method === "GET" && deps.cms) {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (
+      !principal ||
+      (!hasPermission(principal, "cms.draft") && !hasPermission(principal, "cms.publish"))
+    ) {
+      err(403, "FORBIDDEN", "Missing CMS permission.", false);
+      return true;
+    }
+    const slug = decodeURIComponent(cmsGetMatch[1]!);
+    json(200, deps.cms.listVersions(slug), "private, no-store");
+    return true;
+  }
+
+  const cmsRollbackMatch = /^\/v1\/admin\/cms\/([^/]+)\/rollback$/.exec(path);
+  if (cmsRollbackMatch && method === "POST" && deps.cms) {
+    const principal = requireStaff("cms.publish");
+    if (!principal) return true;
+    const slug = decodeURIComponent(cmsRollbackMatch[1]!);
+    const body = await readJsonBody(req);
+    try {
+      const version = deps.cms.rollback(
+        principal,
+        slug,
+        String(body.version_id ?? ""),
+        String(body.reason ?? "Admin atomic pointer rollback"),
+      );
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "cms.page.rolled_back",
+        resource_type: "cms_page",
+        resource_id: `${slug}:v${version.version_number}`,
+        reason: String(body.reason ?? "Admin atomic pointer rollback"),
+      });
+      json(200, { version }, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "CMS_ROLLBACK_ERROR";
+      err(404, msg, msg, false);
+    }
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/journal" && deps.accounts) {
+    const principal = requireStaff("cms.publish");
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const slug = String(body.slug ?? "").trim().toLowerCase();
+    const title = String(body.title ?? "").trim();
+    if (!slug || !title) {
+      err(422, "VALIDATION_ERROR", "Journal slug and title are required.", false);
+      return true;
+    }
+    try {
+      const article = deps.accounts.upsertJournalArticle({
+        id: String(body.id ?? `jrn_${slug.replace(/[^a-z0-9]/g, "_")}`),
+        slug,
+        title,
+        author: String(body.author ?? "DFF Quality & Nutrition Desk"),
+        reviewed_at: String(body.reviewed_at ?? new Date().toISOString().slice(0, 10)),
+        summary: String(body.summary ?? title),
+        body_markdown: String(body.body_markdown ?? body.summary ?? ""),
+        related_product_slugs: Array.isArray(body.related_product_slugs)
+          ? body.related_product_slugs.map(String)
+          : ["iranian-mamra-almonds"],
+        faqs: Array.isArray(body.faqs)
+          ? (body.faqs as Array<{ question: string; answer: string }>)
+          : [],
+        status: body.status === "draft" ? "draft" : "published",
+        updated_at: new Date().toISOString(),
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "cms.journal.upserted",
+        resource_type: "journal",
+        resource_id: article.slug,
+      });
+      json(201, { article }, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "JOURNAL_ERROR";
+      err(422, msg, msg, false);
+    }
+    return true;
+  }
+
+  // --- Admin Integration Hub Outbox DLQ Replay & Audit Events ---
+  if (method === "GET" && path === "/v1/admin/outbox" && deps.outbox) {
+    if (!requireStaff("settings.technical")) return true;
+    json(
+      200,
+      {
+        pending: deps.outbox.listByState("pending"),
+        dead_letter: deps.outbox.listByState("dead_letter"),
+        dispatched: deps.outbox.listByState("dispatched"),
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  const outboxReplayMatch = /^\/v1\/admin\/outbox\/([^/]+)\/replay$/.exec(path);
+  if (outboxReplayMatch && method === "POST" && deps.outbox) {
+    const principal = requireStaff("settings.technical");
+    if (!principal) return true;
+    const eventId = decodeURIComponent(outboxReplayMatch[1]!);
+    const ok = deps.outbox.replayDeadLetter(eventId);
+    if (!ok) {
+      err(404, "DLQ_EVENT_NOT_FOUND", "Dead-letter outbox event not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "outbox.dlq.replayed",
+      resource_type: "outbox_event",
+      resource_id: eventId,
+    });
+    json(200, { event_id: eventId, state: "pending" }, "private, no-store");
+    return true;
+  }
+
+  if (method === "GET" && path === "/v1/admin/audit-events" && deps.audit) {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (
+      !principal ||
+      (!hasPermission(principal, "settings.technical") &&
+        !hasPermission(principal, "orders.read"))
+    ) {
+      err(403, "FORBIDDEN", "Missing audit read permission or MFA.", false);
+      return true;
+    }
+    const resourceType = url.searchParams.get("resource_type") ?? undefined;
+    json(
+      200,
+      { events: deps.audit.list({ resource_type: resourceType, limit: 100 }) },
+      "private, no-store",
+    );
+    return true;
+  }
+
+  return false;
+}

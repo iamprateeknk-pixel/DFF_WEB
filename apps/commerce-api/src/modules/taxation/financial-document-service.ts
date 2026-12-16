@@ -6,7 +6,8 @@ import {
 } from "./gst-snapshot.js";
 
 /**
- * Phase 5 — Immutable GST Invoices & Credit Note Reconciliation (V1.3 Section 08, T13)
+ * Phase 5/8 — Immutable GST Invoices, Credit Notes, Quotations, Delivery Challans,
+ * COD Remittance States & Gateway Settlement Reconciliation (V1.3 Section 08, T13)
  */
 
 export interface IssuedInvoice {
@@ -28,11 +29,66 @@ export interface IssuedCreditNote {
   readonly issued_at: string;
 }
 
+export interface QuotationLine {
+  sku: string;
+  description: string;
+  quantity: number;
+  unit_price_paise: number;
+}
+
+export interface QuotationRecord {
+  id: string;
+  quote_number: string;
+  customer_or_company: string;
+  contact_email: string;
+  revision: number;
+  status: "draft" | "approved" | "converted" | "expired";
+  total_paise: number;
+  valid_until: string;
+  lines: QuotationLine[];
+  approved_by: string | null;
+  converted_order_id: string | null;
+  created_at: string;
+}
+
+export interface DeliveryChallanRecord {
+  readonly id: string;
+  readonly challan_number: string;
+  readonly movement_type: "branch_transfer" | "corporate_sample" | "split_dispatch";
+  readonly origin_location_code: string;
+  readonly destination_summary: string;
+  readonly gross_weight_g: number;
+  readonly items: Array<{ sku: string; quantity: number }>;
+  readonly issued_by: string;
+  readonly issued_at: string;
+}
+
+export interface SettlementRecord {
+  readonly id: string;
+  readonly settlement_ref: string;
+  readonly provider: "razorpay" | "shiprocket_cod";
+  readonly order_id: string;
+  readonly expected_amount_paise: number;
+  readonly settled_amount_paise: number;
+  readonly gateway_fee_paise: number;
+  readonly bank_utr: string;
+  readonly status: "matched" | "mismatch_exception";
+  readonly reconciled_at: string;
+}
+
+export type CodLifecycleState = "cod_due" | "cod_collected" | "cod_remitted";
+
 export class FinancialDocumentService {
   private invoiceSeq = 0;
   private creditNoteSeq = 0;
+  private quoteSeq = 0;
+  private challanSeq = 0;
   private invoices = new Map<string, IssuedInvoice>();
   private creditNotesByInvoice = new Map<string, IssuedCreditNote[]>();
+  private quotations = new Map<string, QuotationRecord>();
+  private challans = new Map<string, DeliveryChallanRecord>();
+  private settlements = new Map<string, SettlementRecord>();
+  private codStates = new Map<string, CodLifecycleState>();
 
   issueGstInvoice(params: {
     order_id: string;
@@ -41,6 +97,11 @@ export class FinancialDocumentService {
     buyer_state_code: string;
     lines: ReadonlyArray<GstLineInput>;
   }): IssuedInvoice {
+    const existingForOrder = [...this.invoices.values()].find((i) => i.order_id === params.order_id);
+    if (existingForOrder) {
+      return existingForOrder; // Immutable — never overwrite an existing order's GST invoice
+    }
+
     this.invoiceSeq += 1;
     const seqPadded = String(this.invoiceSeq).padStart(5, "0");
     const snapshot = buildGstInvoiceSnapshot(
@@ -113,5 +174,157 @@ export class FinancialDocumentService {
       0,
     );
     return inv.snapshot.grand_total_paise - refunded;
+  }
+
+  listInvoices(): IssuedInvoice[] {
+    return [...this.invoices.values()];
+  }
+
+  getInvoiceByOrderId(orderId: string): IssuedInvoice | null {
+    return [...this.invoices.values()].find((i) => i.order_id === orderId) ?? null;
+  }
+
+  listCreditNotes(): IssuedCreditNote[] {
+    const all: IssuedCreditNote[] = [];
+    for (const notes of this.creditNotesByInvoice.values()) {
+      all.push(...notes);
+    }
+    return all;
+  }
+
+  /** Corporate / Manual Quotations with revision, approval & conversion (V1.3 Sec 08). */
+  createQuotation(params: {
+    customer_or_company: string;
+    contact_email: string;
+    valid_days?: number;
+    lines: QuotationLine[];
+  }): QuotationRecord {
+    this.quoteSeq += 1;
+    const total = params.lines.reduce((s, l) => s + l.unit_price_paise * l.quantity, 0);
+    const validDays = params.valid_days ?? 14;
+    const rec: QuotationRecord = {
+      id: randomUUID(),
+      quote_number: `DFF/QTN/${String(this.quoteSeq).padStart(4, "0")}`,
+      customer_or_company: params.customer_or_company,
+      contact_email: params.contact_email,
+      revision: 1,
+      status: "draft",
+      total_paise: total,
+      valid_until: new Date(Date.now() + validDays * 86_400_000).toISOString(),
+      lines: structuredClone(params.lines),
+      approved_by: null,
+      converted_order_id: null,
+      created_at: new Date().toISOString(),
+    };
+    this.quotations.set(rec.id, rec);
+    return structuredClone(rec);
+  }
+
+  approveQuotation(quoteId: string, approvedBy: string): QuotationRecord | null {
+    const q = this.quotations.get(quoteId);
+    if (!q || q.status === "converted") return null;
+    q.status = "approved";
+    q.approved_by = approvedBy;
+    return structuredClone(q);
+  }
+
+  convertQuotation(quoteId: string, orderId: string): QuotationRecord | null {
+    const q = this.quotations.get(quoteId);
+    if (!q || q.status !== "approved") return null;
+    q.status = "converted";
+    q.converted_order_id = orderId;
+    return structuredClone(q);
+  }
+
+  listQuotations(): QuotationRecord[] {
+    return [...this.quotations.values()].map((q) => structuredClone(q));
+  }
+
+  /** Delivery Challans for non-invoice movement (branch transfer / split dispatch — Sec 08). */
+  issueDeliveryChallan(params: {
+    movement_type: DeliveryChallanRecord["movement_type"];
+    origin_location_code: string;
+    destination_summary: string;
+    gross_weight_g: number;
+    items: Array<{ sku: string; quantity: number }>;
+    issued_by: string;
+  }): DeliveryChallanRecord {
+    this.challanSeq += 1;
+    const rec: DeliveryChallanRecord = Object.freeze({
+      id: randomUUID(),
+      challan_number: `DFF/DC/${String(this.challanSeq).padStart(4, "0")}`,
+      movement_type: params.movement_type,
+      origin_location_code: params.origin_location_code,
+      destination_summary: params.destination_summary,
+      gross_weight_g: params.gross_weight_g,
+      items: structuredClone(params.items),
+      issued_by: params.issued_by,
+      issued_at: new Date().toISOString(),
+    });
+    this.challans.set(rec.id, rec);
+    return rec;
+  }
+
+  listDeliveryChallans(): DeliveryChallanRecord[] {
+    return [...this.challans.values()];
+  }
+
+  /** COD due -> collected -> remitted progression (V1.3 Sec 08 & 09). */
+  setCodOrderDue(orderId: string): void {
+    if (!this.codStates.has(orderId)) {
+      this.codStates.set(orderId, "cod_due");
+    }
+  }
+
+  advanceCodStatus(
+    orderId: string,
+    target: "cod_collected" | "cod_remitted",
+  ): { ok: true; state: CodLifecycleState } | { ok: false; code: "INVALID_COD_TRANSITION" } {
+    const current = this.codStates.get(orderId) ?? "cod_due";
+    if (target === "cod_collected" && current === "cod_due") {
+      this.codStates.set(orderId, "cod_collected");
+      return { ok: true, state: "cod_collected" };
+    }
+    if (target === "cod_remitted" && current === "cod_collected") {
+      this.codStates.set(orderId, "cod_remitted");
+      return { ok: true, state: "cod_remitted" };
+    }
+    return { ok: false, code: "INVALID_COD_TRANSITION" };
+  }
+
+  listCodLedgers(): Array<{ order_id: string; cod_status: CodLifecycleState }> {
+    return [...this.codStates.entries()].map(([order_id, cod_status]) => ({ order_id, cod_status }));
+  }
+
+  /** Gateway & COD settlement reconciliation (flags unmatched/overpaid to exception — Sec 08). */
+  reconcileSettlement(params: {
+    settlement_ref: string;
+    provider: "razorpay" | "shiprocket_cod";
+    order_id: string;
+    expected_amount_paise: number;
+    settled_amount_paise: number;
+    gateway_fee_paise: number;
+    bank_utr: string;
+  }): SettlementRecord {
+    const netExpected = params.expected_amount_paise - params.gateway_fee_paise;
+    const matched = params.settled_amount_paise === netExpected;
+    const rec: SettlementRecord = Object.freeze({
+      id: randomUUID(),
+      settlement_ref: params.settlement_ref,
+      provider: params.provider,
+      order_id: params.order_id,
+      expected_amount_paise: params.expected_amount_paise,
+      settled_amount_paise: params.settled_amount_paise,
+      gateway_fee_paise: params.gateway_fee_paise,
+      bank_utr: params.bank_utr,
+      status: matched ? "matched" : "mismatch_exception",
+      reconciled_at: new Date().toISOString(),
+    });
+    this.settlements.set(rec.settlement_ref, rec);
+    return rec;
+  }
+
+  listSettlements(): SettlementRecord[] {
+    return [...this.settlements.values()];
   }
 }

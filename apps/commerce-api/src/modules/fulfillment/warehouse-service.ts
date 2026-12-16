@@ -131,7 +131,7 @@ export class WarehouseFulfillmentService {
       return { ok: false, code: "COURIER_DISABLED_OR_INELIGIBLE" };
     }
 
-    rec.parcel_id = randomUUID();
+    rec.parcel_id = `PCL-${rec.order_id}-${randomUUID().slice(0, 4).toUpperCase()}`;
     rec.courier_service_id = params.courier_service_id;
     rec.awb_number = params.awb_number;
     rec.fulfillment_status = "ready";
@@ -162,8 +162,31 @@ export class WarehouseFulfillmentService {
     return { ...ret };
   }
 
+  /** Explicit QC disposition of quarantined food return (Sec 10). */
+  resolveReturnDisposition(params: {
+    return_id: string;
+    disposition: "qc_rejected_disposed" | "qc_approved_restock";
+    qc_notes: string;
+  }): ReturnCaseRecord | null {
+    const ret = this.returns.get(params.return_id);
+    if (!ret || ret.status !== "quarantined") return null;
+    ret.status = params.disposition;
+    ret.qc_notes = params.qc_notes;
+    return { ...ret };
+  }
+
   getFulfillment(fulfillmentId: string): FulfillmentOrderRecord | null {
     const rec = this.fulfillments.get(fulfillmentId);
     return rec ? { ...rec } : null;
+  }
+
+  listFulfillments(locationId?: string): FulfillmentOrderRecord[] {
+    return [...this.fulfillments.values()]
+      .filter((f) => !locationId || f.location_id === locationId)
+      .map((f) => ({ ...f }));
+  }
+
+  listReturns(): ReturnCaseRecord[] {
+    return [...this.returns.values()].map((r) => ({ ...r }));
   }
 }

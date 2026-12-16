@@ -162,6 +162,12 @@ export class WebsiteStudioService {
     return found ? structuredClone(found) : null;
   }
 
+  listVersions(pageSlug: string): { published_version_id: string | null; versions: PageVersion[] } {
+    const pointer = this.publishPointers.get(pageSlug) ?? null;
+    const versions = (this.versionsBySlug.get(pageSlug) ?? []).map((v) => structuredClone(v));
+    return { published_version_id: pointer, versions };
+  }
+
   getAuditLog(): ReadonlyArray<AuditEvent> {
     return [...this.auditEvents];
   }

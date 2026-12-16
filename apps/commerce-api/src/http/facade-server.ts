@@ -16,6 +16,7 @@ import {
   type IntegrationHubRegistry,
 } from "../integrations/adapters.js";
 import { SlidingWindowRateLimiter } from "../security/rate-limiter.js";
+import { handleExtendedCommerceRoutes } from "./extended-routes.js";
 
 /**
  * Complete Hardened /v1/* HTTP REST Facade (V1.3 Sections 17, 19, 20 & Annex 04)
@@ -70,10 +71,19 @@ export interface FacadeDeps {
   otp?: CustomerOtpService;
   cms?: WebsiteStudioService;
   integrationHub?: IntegrationHubRegistry;
+  inventory?: import("../modules/inventory/reservation-service.js").InventoryReservationService;
+  finance?: import("../modules/taxation/financial-document-service.js").FinancialDocumentService;
+  loyalty?: import("../modules/loyalty/loyalty-ledger-service.js").LoyaltyLedgerService;
+  support?: import("../modules/crm/notification-support-service.js").NotificationAndSupportService;
+  accounts?: import("../modules/crm/account-growth-service.js").CustomerAccountAndGrowthService;
+  erpBoundary?: import("../modules/omnichannel/erp-sync-service.js").OmnichannelErpBoundaryService;
+  outbox?: import("../modules/integration-hub/outbox-worker.js").DurableOutboxWorker;
   audit?: import("../modules/audit/audit-service.js").AuditTrailService;
   pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
   courierPolicies?: CourierPolicyRule[];
   shiprocketWebhookToken?: string;
+  razorpaySandboxSecret?: string;
+  allowSandboxOtpPreview?: boolean;
   allowedCorsOrigins?: string[];
   isReady?: () => boolean;
   resolveStaffPrincipal?: (req: IncomingMessage) => StaffPrincipal | null;
@@ -109,7 +119,7 @@ function buildSecurityHeaders(
     headers["Access-Control-Allow-Credentials"] = "true";
     headers["Access-Control-Allow-Methods"] = "GET,POST,PATCH,DELETE,OPTIONS";
     headers["Access-Control-Allow-Headers"] =
-      "Content-Type,x-dff-cart-owner,x-dff-staff-token,x-razorpay-signature,x-api-key";
+      "Content-Type,x-dff-cart-owner,x-dff-customer-session,x-dff-staff-token,x-dff-staff-role,x-dff-staff-mfa,x-dff-staff-id,x-dff-staff-locations,x-razorpay-signature,x-api-key";
   }
   return headers;
 }
@@ -208,6 +218,10 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
     "http://localhost:5173",
   ];
 
+  const getAvailQty = deps.inventory
+    ? (variantId: string) => deps.inventory!.getAvailableToPromise(variantId, "loc_jaipur_hq")
+    : undefined;
+
   const createOrderFromConfirmedAttempt = (params: {
     ownerId: string;
     attemptId: string;
@@ -232,6 +246,64 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       orderId,
       Date.now() + 30 * 24 * 60 * 60 * 1000,
     );
+
+    if (deps.finance) {
+      deps.finance.issueGstInvoice({
+        order_id: orderId,
+        fiscal_year: "FY26-27",
+        seller_state_code: "08",
+        buyer_state_code: (params.cityState ?? "").toLowerCase().includes("rajasthan") ? "08" : "27",
+        lines: [
+          {
+            sku: "DFF-VERIFIED-ORDER",
+            hsn_code: "08021200",
+            quantity: 1,
+            unit_price_paise: params.amountPaise,
+            discount_paise: 0,
+            gst_rate_bps: 500,
+            price_includes_tax: true,
+          },
+        ],
+      });
+      if (params.paymentMethod === "cod") {
+        deps.finance.setCodOrderDue(orderId);
+      }
+    }
+
+    if (deps.warehouse) {
+      deps.warehouse.createTask({
+        order_id: orderId,
+        location_id: "loc_jaipur_hq",
+        expected_sku: "DFF-MAMRA-500G",
+        expected_qty: 1,
+      });
+    }
+
+    if (deps.loyalty && params.ownerId && params.ownerId !== "guest") {
+      const earnedPts = Math.max(1, Math.floor(params.amountPaise / 10000));
+      deps.loyalty.append({
+        customer_id: params.ownerId,
+        type: "earn",
+        points: earnedPts,
+        reference_key: `earn:${orderId}`,
+      });
+    }
+
+    if (deps.erpBoundary) {
+      deps.erpBoundary.recordVerifiedPurchase({
+        order_id: orderId,
+        gross_paise: params.amountPaise,
+        discount_paise: 0,
+      });
+    }
+
+    if (deps.outbox) {
+      deps.outbox.enqueue({
+        event_type: "order.confirmed",
+        correlation_id: orderId,
+        payload: { order_id: orderId, payment_method: params.paymentMethod, amount_paise: params.amountPaise },
+      });
+    }
 
     const record: ConfirmedOrderRecord = {
       order_id: orderId,
@@ -284,13 +356,19 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       // 2. Public Catalogue & Search (Zero PIN gate — T01)
       if (method === "GET" && path === "/v1/products") {
         const category = url.searchParams.get("category") ?? undefined;
-        json(200, { products: deps.catalogue.listPublishedProducts(category) }, "public, max-age=60");
+        json(
+          200,
+          { products: deps.catalogue.listPublishedProducts(category, getAvailQty) },
+          "public, max-age=60",
+        );
         return;
       }
       const productSlugMatch = /^\/v1\/products\/([^/]+)$/.exec(path);
       if (productSlugMatch && method === "GET") {
         const slug = decodeURIComponent(productSlugMatch[1]!);
-        const found = deps.catalogue.listPublishedProducts().find((p) => p.slug === slug);
+        const found = deps.catalogue
+          .listPublishedProducts(undefined, getAvailQty)
+          .find((p) => p.slug === slug);
         if (!found) {
           err(404, "PRODUCT_NOT_FOUND", "Published product not found.", false);
           return;
@@ -300,7 +378,11 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       }
       if (method === "GET" && path === "/v1/search") {
         const q = url.searchParams.get("q") ?? "";
-        json(200, { query: q, products: deps.catalogue.searchPublished(q) }, "public, max-age=30");
+        json(
+          200,
+          { query: q, products: deps.catalogue.searchPublished(q, getAvailQty) },
+          "public, max-age=30",
+        );
         return;
       }
 
@@ -622,9 +704,15 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(429, issued.code, "Please wait before requesting another OTP.", true);
           return;
         }
+        const includeSandboxOtp =
+          Boolean(deps.allowSandboxOtpPreview) && process.env.NODE_ENV !== "production";
         json(
           200,
-          { challenge_id: issued.challenge_id, expires_at_ms: issued.expires_at_ms },
+          {
+            challenge_id: issued.challenge_id,
+            expires_at_ms: issued.expires_at_ms,
+            ...(includeSandboxOtp ? { sandbox_otp_preview: issued.otp_for_provider_only } : {}),
+          },
           "private, no-store",
         );
         return;
@@ -640,12 +728,25 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(401, verified.code, "OTP verification failed.", false);
           return;
         }
+        const accountAuth = deps.accounts
+          ? deps.accounts.authenticateVerifiedIdentity({
+              channel: verified.channel,
+              normalized_target: verified.normalized_target,
+            })
+          : null;
         json(
           200,
           {
             verified: true,
             channel: verified.channel,
-            customer_session_id: `cust_${randomUUID().slice(0, 12)}`,
+            customer_session_id:
+              accountAuth?.customer.customer_id ?? `cust_${randomUUID().slice(0, 12)}`,
+            ...(accountAuth
+              ? {
+                  customer_session_token: accountAuth.session_token,
+                  customer: accountAuth.customer,
+                }
+              : {}),
           },
           "private, no-store",
         );
@@ -702,6 +803,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(409, "POLICY_VERSION_CONFLICT", "Courier policy was updated concurrently.", true);
           return;
         }
+        const beforeSnapshot = structuredClone(existing);
         existing.enabled = parsed.data.enabled;
         existing.priority = parsed.data.priority;
         existing.cod_allowed = parsed.data.cod_allowed;
@@ -712,6 +814,16 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         existing.excluded_states = parsed.data.excluded_states;
         existing.excluded_pins = parsed.data.excluded_pins;
         existing.version += 1;
+        deps.audit?.record({
+          actor_id: principal.id,
+          actor_realm: "staff",
+          action: "shipping.courier_policy.updated",
+          resource_type: "courier_policy",
+          resource_id: existing.provider_service_id,
+          reason: parsed.data.reason ?? null,
+          before: beforeSnapshot,
+          after: existing,
+        });
         json(200, { policy: existing }, "private, no-store");
         return;
       }
@@ -736,6 +848,14 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(status, assigned.code, `AWB assignment blocked: ${assigned.code}`, false);
           return;
         }
+        deps.audit?.record({
+          actor_id: principal.id,
+          actor_realm: "staff",
+          action: "shipping.awb.assigned",
+          resource_type: "fulfillment",
+          resource_id: fulfillmentId,
+          after: assigned.record,
+        });
         json(200, { fulfillment: assigned.record }, "private, no-store");
         return;
       }
@@ -761,11 +881,22 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           return;
         }
         const body = await readJsonBody(req);
+        const dryRun = body.dry_run !== false;
         const summary = runCatalogueCsvImport({
           csv_text: String(body.csv_text ?? ""),
           catalogue: deps.catalogue,
-          dry_run: body.dry_run !== false,
+          dry_run: dryRun,
         });
+        if (!dryRun) {
+          deps.audit?.record({
+            actor_id: principal.id,
+            actor_realm: "staff",
+            action: "catalogue.csv.imported",
+            resource_type: "catalogue_csv",
+            resource_id: `rows_${summary.imported_rows}`,
+            after: summary,
+          });
+        }
         json(200, summary, "private, no-store");
         return;
       }
@@ -783,6 +914,13 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(404, "PROMOTION_NOT_FOUND", "Promotion code not found.", false);
           return;
         }
+        deps.audit?.record({
+          actor_id: principal.id,
+          actor_realm: "staff",
+          action: "promotion.emergency_paused",
+          resource_type: "promotion",
+          resource_id: code.toUpperCase(),
+        });
         json(200, { code: code.toUpperCase(), status: "paused" }, "private, no-store");
         return;
       }
@@ -798,6 +936,13 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         const body = await readJsonBody(req);
         try {
           const version = deps.cms.createDraft(principal, slug, (body.blocks ?? []) as CmsBlock[]);
+          deps.audit?.record({
+            actor_id: principal.id,
+            actor_realm: "staff",
+            action: "cms.draft.created",
+            resource_type: "cms_page",
+            resource_id: `${slug}:v${version.version_number}`,
+          });
           json(201, { version }, "private, no-store");
         } catch (e) {
           const msg = e instanceof Error ? e.message : "CMS_ERROR";
@@ -817,6 +962,13 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         const body = await readJsonBody(req);
         try {
           const version = deps.cms.approveAndPublish(principal, slug, String(body.version_id ?? ""));
+          deps.audit?.record({
+            actor_id: principal.id,
+            actor_realm: "staff",
+            action: "cms.page.published",
+            resource_type: "cms_page",
+            resource_id: `${slug}:v${version.version_number}`,
+          });
           json(200, { version }, "private, no-store");
         } catch (e) {
           const msg = e instanceof Error ? e.message : "CMS_ERROR";
@@ -833,6 +985,23 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         }
         const providers = await deps.integrationHub.getAllHealth();
         json(200, { providers }, "private, no-store");
+        return;
+      }
+
+      const handledExtended = await handleExtendedCommerceRoutes({
+        req,
+        url,
+        method,
+        path,
+        deps,
+        carts,
+        orders,
+        readJsonBody,
+        recalculateCart: (c) => recalculateCart(c, deps.promotions),
+        json,
+        err,
+      });
+      if (handledExtended) {
         return;
       }
 

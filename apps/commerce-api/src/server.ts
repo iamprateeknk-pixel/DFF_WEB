@@ -1,4 +1,5 @@
 import type { CourierPolicyRule } from "@dff/contracts";
+import type { StaffPrincipal } from "@dff/auth";
 import { CatalogueService } from "./modules/catalogue/catalogue-service.js";
 import { InventoryReservationService } from "./modules/inventory/reservation-service.js";
 import { PromotionEngine } from "./modules/promotion/promotion-engine.js";
@@ -6,9 +7,16 @@ import { CheckoutPaymentService } from "./modules/checkout/checkout-service.js";
 import { BrandedTrackingService } from "./modules/fulfillment/tracking-service.js";
 import { WarehouseFulfillmentService } from "./modules/fulfillment/warehouse-service.js";
 import { CustomerOtpService } from "./modules/crm/otp-service.js";
+import { NotificationAndSupportService } from "./modules/crm/notification-support-service.js";
+import { CustomerAccountAndGrowthService } from "./modules/crm/account-growth-service.js";
 import { WebsiteStudioService } from "./modules/cms/website-studio-service.js";
+import { FinancialDocumentService } from "./modules/taxation/financial-document-service.js";
+import { LoyaltyLedgerService } from "./modules/loyalty/loyalty-ledger-service.js";
+import { OmnichannelErpBoundaryService } from "./modules/omnichannel/erp-sync-service.js";
+import { DurableOutboxWorker } from "./modules/integration-hub/outbox-worker.js";
 import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
+import { createStaffPrincipalResolver } from "./security/staff-auth.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
 import { runMigrationsUp } from "./db/migration-runner.js";
 import { createPgPoolFromEnv, DffPostgresRepository } from "./db/pg-repository.js";
@@ -17,6 +25,7 @@ import { createPgPoolFromEnv, DffPostgresRepository } from "./db/pg-repository.j
  * Runnable HTTP Entrypoint for @dff/commerce-api (port 9000 by default).
  */
 const port = Number(process.env.PORT ?? 9000);
+const razorpaySecret = process.env.RAZORPAY_KEY_SECRET ?? "local-dev-razorpay-secret";
 
 const catalogue = new CatalogueService(
   [
@@ -33,15 +42,17 @@ const catalogue = new CatalogueService(
       category_id: "cat_almonds",
       status: "published",
       aliases: ["badam", "mamra badam", "बादाम"],
-      description: "Naturally oil-rich, unbleached Mamra kernels graded by size.",
+      description: "Naturally oil-rich, unbleached Mamra kernels graded by size and packed fresh.",
       food_profile: {
-        ingredients: "100% Whole Mamra Almond Kernels",
-        allergens: "Tree Nuts (Almonds)",
-        storage: "Store in a cool, dry airtight container",
-        shelf_life: "6 months",
-        origin: "Iran (Graded & Packed in Jaipur)",
+        ingredients: "100% Whole Mamra Almond Kernels (No added oil, salt, or preservatives).",
+        allergens: "Contains Tree Nuts (Almonds). Packed in a facility handling cashews, pistachios, and walnuts.",
+        storage: "Store in a cool, dry, airtight container away from direct sunlight.",
+        shelf_life: "6 months from date of packaging",
+        origin: "Iran (Graded & Packed in Jaipur, Rajasthan)",
         grade: "Select Bold Mamra",
         fssai_verified_date: "2026-11-15",
+        manufacturer_packer: "Chirasvi Retail Pvt. Ltd., Jaipur, Rajasthan 302001",
+        nutrition_per_100g: { energy_kcal: 608, protein_g: 21.4, carbs_g: 19.8, fat_g: 52.6, fiber_g: 12.2 },
       },
       variants: [
         {
@@ -70,6 +81,19 @@ const catalogue = new CatalogueService(
           gst_rate_bps: 500,
           archived: false,
         },
+        {
+          id: "var_mamra_1000",
+          sku: "DFF-MAMRA-1KG",
+          barcode: null,
+          label: "1 kg",
+          net_weight_g: 1000,
+          gross_weight_g: 1100,
+          mrp_paise: 360000,
+          price_paise: 314900,
+          hsn_code: "08021200",
+          gst_rate_bps: 500,
+          archived: false,
+        },
       ],
     },
     {
@@ -81,13 +105,15 @@ const catalogue = new CatalogueService(
       aliases: ["kaju", "काजू", "cashew"],
       description: "King-size W180 whole ivory cashews with natural creamy crunch.",
       food_profile: {
-        ingredients: "100% Whole Cashew Kernels (Grade W180)",
-        allergens: "Tree Nuts (Cashews)",
-        storage: "Keep sealed in a cool, dry place",
-        shelf_life: "6 months",
+        ingredients: "100% Whole Cashew Kernels (Grade W180).",
+        allergens: "Contains Tree Nuts (Cashews).",
+        storage: "Keep sealed in a cool, dry place.",
+        shelf_life: "6 months from date of packaging",
         origin: "Goa / Konkan, India",
         grade: "W180 King Whole",
         fssai_verified_date: "2026-11-15",
+        manufacturer_packer: "Chirasvi Retail Pvt. Ltd., Jaipur, Rajasthan 302001",
+        nutrition_per_100g: { energy_kcal: 553, protein_g: 18.2, carbs_g: 30.2, fat_g: 43.8, fiber_g: 3.3 },
       },
       variants: [
         {
@@ -116,16 +142,148 @@ const catalogue = new CatalogueService(
           gst_rate_bps: 500,
           archived: false,
         },
+        {
+          id: "var_kaju_1000",
+          sku: "DFF-W180-1KG",
+          barcode: null,
+          label: "1 kg",
+          net_weight_g: 1000,
+          gross_weight_g: 1090,
+          mrp_paise: 174000,
+          price_paise: 149900,
+          hsn_code: "08013220",
+          gst_rate_bps: 500,
+          archived: false,
+        },
+      ],
+    },
+    {
+      id: "prod_kashmiri_walnuts",
+      slug: "kashmiri-snow-white-walnut-kernels",
+      name: "Kashmiri Snow-White Walnut Halves",
+      category_id: "cat_walnuts",
+      status: "published",
+      aliases: ["akhrot", "अखरोट", "walnut"],
+      description: "Light-amber, non-bitter Kashmiri walnut halves rich in plant Omega-3.",
+      food_profile: {
+        ingredients: "100% Kashmiri Walnut Kernels (Halves).",
+        allergens: "Contains Tree Nuts (Walnuts).",
+        storage: "Refrigerate after opening to preserve natural oils and prevent bitterness.",
+        shelf_life: "5 months from date of packaging",
+        origin: "Pulwama, Jammu & Kashmir",
+        grade: "Snow-White Extra Light Halves",
+        fssai_verified_date: "2026-11-15",
+        manufacturer_packer: "Chirasvi Retail Pvt. Ltd., Jaipur, Rajasthan 302001",
+        nutrition_per_100g: { energy_kcal: 654, protein_g: 15.2, carbs_g: 13.7, fat_g: 65.2, fiber_g: 6.7 },
+      },
+      variants: [
+        {
+          id: "var_walnut_250",
+          sku: "DFF-WAL-250G",
+          barcode: null,
+          label: "250 g",
+          net_weight_g: 250,
+          gross_weight_g: 295,
+          mrp_paise: 54000,
+          price_paise: 46500,
+          hsn_code: "08023200",
+          gst_rate_bps: 500,
+          archived: false,
+        },
+        {
+          id: "var_walnut_500",
+          sku: "DFF-WAL-500G",
+          barcode: null,
+          label: "500 g",
+          net_weight_g: 500,
+          gross_weight_g: 560,
+          mrp_paise: 104000,
+          price_paise: 89900,
+          hsn_code: "08023200",
+          gst_rate_bps: 500,
+          archived: false,
+        },
+      ],
+    },
+    {
+      id: "prod_medjool_dates",
+      slug: "jumbo-medjool-dates",
+      name: "Jumbo Medjool Dates",
+      category_id: "cat_dates",
+      status: "published",
+      aliases: ["khajoor", "खजूर", "dates"],
+      description: "Soft, caramel-like whole Medjool dates with zero added sugar or glucose glaze.",
+      food_profile: {
+        ingredients: "100% Natural Whole Medjool Dates with seed (No added sugar or syrup).",
+        allergens: "Packed in a facility handling tree nuts.",
+        storage: "Keep refrigerated for optimal texture and freshness.",
+        shelf_life: "6 months from date of packaging",
+        origin: "Jordan",
+        grade: "Large / Jumbo",
+        fssai_verified_date: "2026-11-15",
+        manufacturer_packer: "Chirasvi Retail Pvt. Ltd., Jaipur, Rajasthan 302001",
+        nutrition_per_100g: { energy_kcal: 277, protein_g: 1.8, carbs_g: 75.0, fat_g: 0.2, fiber_g: 6.7 },
+      },
+      variants: [
+        {
+          id: "var_medjool_500",
+          sku: "DFF-MDJ-500G",
+          barcode: null,
+          label: "500 g",
+          net_weight_g: 500,
+          gross_weight_g: 580,
+          mrp_paise: 82000,
+          price_paise: 72500,
+          hsn_code: "08041020",
+          gst_rate_bps: 500,
+          archived: false,
+        },
+        {
+          id: "var_medjool_1000",
+          sku: "DFF-MDJ-1KG",
+          barcode: null,
+          label: "1 kg",
+          net_weight_g: 1000,
+          gross_weight_g: 1120,
+          mrp_paise: 158000,
+          price_paise: 139900,
+          hsn_code: "08041020",
+          gst_rate_bps: 500,
+          archived: false,
+        },
       ],
     },
   ],
 );
 
+catalogue.upsertRedirect({
+  from_path: "/badam",
+  to_path: "/collections/almonds",
+  status_code: 301,
+  created_by: "system_seed",
+});
+
+catalogue.submitPurchaseLinkedReview({
+  product_slug: "iranian-mamra-almonds",
+  verified_order_id: "DFF-2026-00412",
+  customer_display_name: "Meera R. (Jaipur)",
+  rating: 5,
+  title: "Crisp unbleached Mamra kernels with exact pack weight",
+  comment: "Oil-rich bold kernels and clear FSSAI verification date printed on the pouch.",
+  isOrderVerified: (id) => id === "DFF-2026-00412",
+});
+
 const inventory = new InventoryReservationService();
 inventory.setStock("var_mamra_250", "loc_jaipur_hq", 42);
 inventory.setStock("var_mamra_500", "loc_jaipur_hq", 18);
+inventory.setStock("var_mamra_1000", "loc_jaipur_hq", 0);
 inventory.setStock("var_kaju_250", "loc_jaipur_hq", 64);
 inventory.setStock("var_kaju_500", "loc_jaipur_hq", 31);
+inventory.setStock("var_kaju_1000", "loc_jaipur_hq", 9);
+inventory.setStock("var_walnut_250", "loc_jaipur_hq", 27);
+inventory.setStock("var_walnut_500", "loc_jaipur_hq", 14);
+inventory.setStock("var_medjool_500", "loc_jaipur_hq", 22);
+inventory.setStock("var_medjool_1000", "loc_jaipur_hq", 11);
 
 const courierPolicies: CourierPolicyRule[] = [
   {
@@ -154,6 +312,19 @@ const courierPolicies: CourierPolicyRule[] = [
     excluded_pins: ["302099"],
     version: 2,
   },
+  {
+    provider: "shiprocket",
+    provider_service_id: "sr_xpressbees",
+    service_name: "XpressBees Standard",
+    enabled: true,
+    priority: 3,
+    cod_allowed: false,
+    max_weight_g: 2500,
+    max_freight_paise: 10000,
+    excluded_states: [],
+    excluded_pins: [],
+    version: 1,
+  },
 ];
 
 const promotions = new PromotionEngine();
@@ -165,6 +336,7 @@ promotions.upsertRule({
   min_spend_paise: 50000,
   max_discount_paise: 25000,
   visibility: "public",
+  placements: ["homepage", "cart", "checkout"],
   stacking_group: "cart_discount",
   priority: 1,
   status: "active",
@@ -172,7 +344,13 @@ promotions.upsertRule({
   ends_at: "2027-12-31T23:59:59Z",
   max_total_uses: null,
   max_uses_per_customer: 1,
-  creative: { mode: "text-only", headline: "10% off first order", terms: "Min ₹500, max ₹250" },
+  creative: {
+    mode: "text-only",
+    headline: "10% off your first order (up to ₹250)",
+    terms: "Valid on carts ₹500 and above. Server-validated in integer paise at cart & checkout.",
+    bg_hex: "#EFE3CB",
+    text_hex: "#020515",
+  },
   version: 1,
 });
 promotions.upsertRule({
@@ -183,6 +361,7 @@ promotions.upsertRule({
   min_spend_paise: 120000,
   max_discount_paise: 15000,
   visibility: "public",
+  placements: ["homepage", "cart", "category"],
   stacking_group: "cart_discount",
   priority: 2,
   status: "active",
@@ -190,7 +369,43 @@ promotions.upsertRule({
   ends_at: "2027-12-31T23:59:59Z",
   max_total_uses: null,
   max_uses_per_customer: null,
-  creative: { mode: "with-image", headline: "Flat ₹150 off ₹1,200+", terms: "Valid on pantry & festive packs" },
+  creative: {
+    mode: "with-image",
+    headline: "Flat ₹150 off Festive & Pantry Packs",
+    terms: "Valid on orders ₹1,200+. Terms remain readable text; never baked solely into images.",
+    alt_text: "Jaipur & Jodhpur Harvest Gifting Edition",
+    focal_point_x: 50,
+    focal_point_y: 45,
+    crop_desktop: "16:5",
+    crop_mobile: "4:3",
+    bg_hex: "#EFE3CB",
+    text_hex: "#020515",
+  },
+  version: 1,
+});
+promotions.upsertRule({
+  id: "promo_freeship",
+  code: "FREESHIP",
+  type: "free_shipping",
+  value: 0,
+  min_spend_paise: 49900,
+  max_discount_paise: null,
+  visibility: "public",
+  placements: ["cart", "checkout"],
+  stacking_group: "shipping_discount",
+  priority: 3,
+  status: "active",
+  starts_at: "2026-01-01T00:00:00Z",
+  ends_at: "2027-12-31T23:59:59Z",
+  max_total_uses: null,
+  max_uses_per_customer: null,
+  creative: {
+    mode: "text-only",
+    headline: "Free Delivery on Orders ₹499+",
+    terms: "Waives standard ₹65 delivery fee after PIN serviceability check.",
+    bg_hex: "#FAF8F2",
+    text_hex: "#020515",
+  },
   version: 1,
 });
 
@@ -200,7 +415,7 @@ const checkout = new CheckoutPaymentService({
   flatShippingPaise: 6500,
   codFeePaise: 4000,
   quoteTtlMs: 10 * 60 * 1000,
-  razorpaySecret: process.env.RAZORPAY_KEY_SECRET ?? "local-dev-razorpay-secret",
+  razorpaySecret,
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? "local-dev-webhook-secret",
   shiprocket: {
     async fetchQuotes({ delivery_pin }) {
@@ -222,6 +437,13 @@ const checkout = new CheckoutPaymentService({
           eta_days: 3,
           cod_supported: true,
         },
+        {
+          provider_service_id: "sr_xpressbees",
+          service_name: "XpressBees Standard",
+          freight_paise: 5500,
+          eta_days: 4,
+          cod_supported: false,
+        },
       ];
     },
   },
@@ -236,6 +458,7 @@ tracking.registerParcel({
   carrier_name: "Delhivery Surface (Enabled DFF Policy)",
   awb_number: "DLV9845120341",
   recipient_city_state: "Jaipur, Rajasthan",
+  estimated_delivery_date: "2026-12-17",
 });
 tracking.ingestEvent({
   parcel_id: "PCL-2026-00412-A",
@@ -253,8 +476,144 @@ tracking.ingestEvent({
 });
 
 const warehouse = new WarehouseFulfillmentService();
+warehouse.createTask({
+  order_id: "DFF-2026-8841",
+  location_id: "loc_jaipur_hq",
+  expected_sku: "DFF-MAMRA-500G",
+  expected_qty: 1,
+});
+
+const finance = new FinancialDocumentService();
+finance.issueGstInvoice({
+  order_id: "DFF-2026-00412",
+  fiscal_year: "FY26-27",
+  seller_state_code: "08",
+  buyer_state_code: "08",
+  lines: [
+    {
+      sku: "DFF-MAMRA-500G",
+      hsn_code: "08021200",
+      quantity: 1,
+      unit_price_paise: 162500,
+      discount_paise: 0,
+      gst_rate_bps: 500,
+      price_includes_tax: true,
+    },
+  ],
+});
+
+const loyalty = new LoyaltyLedgerService();
+const support = new NotificationAndSupportService();
+support.openSupportTicket({
+  order_id: "DFF-2026-00412",
+  customer_id: "cust_seed_aarav",
+  category: "delivery_delay",
+  subject: "Request afternoon delivery slot in Jaipur",
+});
+
+const accounts = new CustomerAccountAndGrowthService({
+  sessionSecret: process.env.JWT_SECRET,
+  seedArticles: [
+    {
+      id: "jrn_mamra_vs_california",
+      slug: "mamra-vs-california-almonds",
+      title: "Mamra vs. California Almonds: Oil Content, Grading & Honest Pricing",
+      author: "DFF Quality & Grading Desk",
+      reviewed_at: "2026-11-15",
+      summary:
+        "How kernel shape, natural oil content, and per-100g unit pricing help buyers compare almond grades transparently.",
+      body_markdown:
+        "Iranian Mamra almonds are cultivated organically along mountain valleys and retain higher natural monounsaturated oils than irrigated sweet almonds. Always compare per-100g pricing and unbleached skin texture.",
+      related_product_slugs: ["iranian-mamra-almonds"],
+      faqs: [
+        {
+          question: "Should Mamra almonds be soaked overnight?",
+          answer: "Soaking 5–6 Mamra kernels overnight softens the skin and aids digestion, though they can also be eaten raw.",
+        },
+      ],
+      status: "published",
+      updated_at: "2026-11-15T10:00:00Z",
+    },
+    {
+      id: "jrn_walnut_cold_storage",
+      slug: "refrigerating-kashmiri-walnuts",
+      title: "Why We Recommend Refrigerating Kashmiri Walnut Halves After Opening",
+      author: "DFF Quality & Grading Desk",
+      reviewed_at: "2026-11-15",
+      summary:
+        "Walnuts contain delicate polyunsaturated Omega-3 oils; airtight cold storage prevents rancidity and preserves light-amber crunch.",
+      body_markdown:
+        "Unlike roasted nuts, raw snow-white Kashmiri walnut halves are rich in plant ALA Omega-3 fatty acids that oxidize in warm kitchens. Store opened packs in an airtight glass jar in the refrigerator.",
+      related_product_slugs: ["kashmiri-snow-white-walnut-kernels"],
+      faqs: [
+        {
+          question: "How long do walnut kernels stay fresh when refrigerated?",
+          answer: "Up to 5 months from packaging when sealed airtight away from moisture and strong food odors.",
+        },
+      ],
+      status: "published",
+      updated_at: "2026-11-15T10:00:00Z",
+    },
+    {
+      id: "jrn_net_vs_gross_weight",
+      slug: "net-weight-vs-gross-shipping-weight",
+      title: "Reading Dry Fruit Labels: Net Weight vs. Gross Shipping Weight & FSSAI Dates",
+      author: "DFF Food Safety & Compliance Desk",
+      reviewed_at: "2026-11-15",
+      summary:
+        "Every Dry Fruit Farm pack separates edible net weight from gross shipping weight so you know exactly what you pay for.",
+      body_markdown:
+        "Per-100g pricing on Dry Fruit Farm is always computed strictly against edible net weight—never including pouch, oxygen absorber, or outer corrugated carton weight.",
+      related_product_slugs: ["goan-jumbo-cashews-w180", "jumbo-medjool-dates"],
+      faqs: [
+        {
+          question: "Why is gross weight shown at checkout?",
+          answer: "Carriers calculate freight slabs using packed gross shipment weight, whereas unit food price uses edible net weight.",
+        },
+      ],
+      status: "published",
+      updated_at: "2026-11-15T10:00:00Z",
+    },
+  ],
+});
+
 const otp = new CustomerOtpService({ secret: process.env.JWT_SECRET });
 const cms = new WebsiteStudioService();
+const seedStaffOwner: StaffPrincipal = {
+  id: "staff_owner_seed",
+  realm: "staff",
+  roles: ["owner"],
+  allowedLocationIds: "*",
+  mfaVerified: true,
+};
+const homeDraft = cms.createDraft(seedStaffOwner, "home", [
+  {
+    id: "blk_ann_1",
+    type: "announcement",
+    props: {
+      text: "Chirasvi Retail Pvt. Ltd. • Dry Fruit Farm — Transparent per-100g pricing & verified checkout delivery (no PIN gate on browsing)",
+    },
+  },
+  {
+    id: "blk_hero_1",
+    type: "hero",
+    props: {
+      eyebrow: "Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd.",
+      headline: "Graded Dry Fruits & Nuts — Honest Pack Weights, Clear Per-100g Pricing",
+      subheadline:
+        "Browse every pack size and nutrition disclosure freely without PIN pop-ups or forced login. Delivery serviceability and exact fees verify automatically at checkout.",
+    },
+  },
+]);
+cms.approveAndPublish(seedStaffOwner, "home", homeDraft.version_id);
+
+const erpBoundary = new OmnichannelErpBoundaryService();
+erpBoundary.recordVerifiedPurchase({
+  order_id: "DFF-2026-00412",
+  gross_paise: 162500,
+  discount_paise: 0,
+});
+const outbox = new DurableOutboxWorker();
 const audit = new AuditTrailService();
 const pgPool = createPgPoolFromEnv();
 const pgRepository = pgPool ? new DffPostgresRepository(pgPool) : undefined;
@@ -325,11 +684,24 @@ const server = createCommerceFacadeServer({
   otp,
   cms,
   integrationHub,
+  inventory,
+  finance,
+  loyalty,
+  support,
+  accounts,
+  erpBoundary,
+  outbox,
   audit,
   pgRepository,
   courierPolicies,
   shiprocketWebhookToken: process.env.SHIPROCKET_WEBHOOK_TOKEN ?? "local-dev-shiprocket-webhook",
+  razorpaySandboxSecret: razorpaySecret,
+  allowSandboxOtpPreview: process.env.NODE_ENV !== "production" && !process.env.MSG91_AUTH_KEY,
   allowedCorsOrigins: corsOrigins,
+  resolveStaffPrincipal: createStaffPrincipalResolver({
+    secret: process.env.JWT_SECRET ?? "local-dev-staff-token-secret",
+    allowSandboxHeaders: process.env.NODE_ENV !== "production",
+  }),
 });
 
 server.listen(port, "0.0.0.0", () => {

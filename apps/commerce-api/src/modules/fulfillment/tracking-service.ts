@@ -2,11 +2,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ParcelStatus } from "@dff/contracts";
 
 /**
- * Phase 6 — Branded Tracking Timeline & Signed Expiring Guest Tokens (V1.3 Section 09, T09)
- * - Split parcels per order
- * - Deduplicated by (parcel_id, provider_event_key)
- * - Out-of-order events preserved chronologically without regressing terminal "delivered" state
- * - Signed expiring guest tokens redact full street address & phone number
+ * Phase 6 — Branded Tracking Timeline, NDR/RTO Exception Resolution & Signed Guest Tokens
+ * (V1.3 Section 09, T09)
  */
 
 export interface TrackingEventRecord {
@@ -23,6 +20,8 @@ export interface ParcelTimeline {
   carrier_name: string;
   awb_number: string;
   current_status: ParcelStatus;
+  estimated_delivery_date?: string | null;
+  exception_resolution_note?: string | null;
   last_synced_at: string;
   events: TrackingEventRecord[];
 }
@@ -38,7 +37,7 @@ const TERMINAL_STATUSES = new Set<ParcelStatus>(["delivered"]);
 export class BrandedTrackingService {
   private parcels = new Map<string, ParcelTimeline>();
   private eventKeysByParcel = new Map<string, Set<string>>();
-  private orderLocationLabel = new Map<string, string>(); // redacted city/state only
+  private orderLocationLabel = new Map<string, string>();
 
   constructor(private readonly tokenSecret: string = "local-dev-tracking-secret") {}
 
@@ -48,6 +47,7 @@ export class BrandedTrackingService {
     carrier_name: string;
     awb_number: string;
     recipient_city_state: string;
+    estimated_delivery_date?: string | null;
   }): void {
     this.orderLocationLabel.set(params.order_id, params.recipient_city_state);
     this.parcels.set(params.parcel_id, {
@@ -56,10 +56,28 @@ export class BrandedTrackingService {
       carrier_name: params.carrier_name,
       awb_number: params.awb_number,
       current_status: "awb_assigned",
+      estimated_delivery_date: params.estimated_delivery_date ?? null,
+      exception_resolution_note: null,
       last_synced_at: new Date().toISOString(),
       events: [],
     });
     this.eventKeysByParcel.set(params.parcel_id, new Set());
+  }
+
+  updateParcelCarrierAwb(params: {
+    order_id: string;
+    parcel_id?: string;
+    carrier_name: string;
+    awb_number: string;
+  }): ParcelTimeline | null {
+    const target = params.parcel_id
+      ? this.parcels.get(params.parcel_id)
+      : [...this.parcels.values()].find((p) => p.order_id === params.order_id);
+    if (!target) return null;
+    target.carrier_name = params.carrier_name;
+    target.awb_number = params.awb_number;
+    target.last_synced_at = new Date().toISOString();
+    return structuredClone(target);
   }
 
   ingestEvent(params: {
@@ -90,7 +108,6 @@ export class BrandedTrackingService {
     parcel.events.sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at));
     parcel.last_synced_at = receivedAt;
 
-    // Never regress a verified terminal state (e.g. delivered) due to an out-of-order late webhook
     if (!TERMINAL_STATUSES.has(parcel.current_status)) {
       const latestEvent = parcel.events[parcel.events.length - 1];
       if (latestEvent) {
@@ -99,6 +116,39 @@ export class BrandedTrackingService {
     }
 
     return { ok: true, deduplicated: false };
+  }
+
+  /** Admin NDR / RTO / Delay / Damaged Parcel Resolution (V1.3 Section 09). */
+  recordExceptionResolution(params: {
+    parcel_id: string;
+    status: Extract<ParcelStatus, "ndr" | "rto" | "exception" | "lost" | "damaged" | "in_transit">;
+    resolution_note: string;
+    revised_eta_date?: string | null;
+  }): ParcelTimeline | null {
+    const parcel = this.parcels.get(params.parcel_id);
+    if (!parcel) return null;
+    parcel.exception_resolution_note = params.resolution_note;
+    if (params.revised_eta_date !== undefined) {
+      parcel.estimated_delivery_date = params.revised_eta_date;
+    }
+    this.ingestEvent({
+      parcel_id: params.parcel_id,
+      provider_event_key: `admin_res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      status: params.status,
+      description: `Operations Resolution: ${params.resolution_note}`,
+      occurred_at: new Date().toISOString(),
+    });
+    return structuredClone(parcel);
+  }
+
+  listAllParcels(): ParcelTimeline[] {
+    return [...this.parcels.values()].map((p) => structuredClone(p));
+  }
+
+  listParcelsByOrder(orderId: string): ParcelTimeline[] {
+    return [...this.parcels.values()]
+      .filter((p) => p.order_id === orderId)
+      .map((p) => structuredClone(p));
   }
 
   /** Creates a signed expiring guest tracking token (no PII embedded). */

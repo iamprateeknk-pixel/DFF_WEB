@@ -26,7 +26,9 @@ export interface SupportTicketRecord {
   category: "delivery_delay" | "damaged_pack" | "refund" | "general";
   status: "open" | "in_progress" | "resolved";
   subject: string;
+  resolution_note?: string | null;
   created_at: string;
+  updated_at?: string;
 }
 
 export class NotificationAndSupportService {
@@ -88,17 +90,41 @@ export class NotificationAndSupportService {
     category: SupportTicketRecord["category"];
     subject: string;
   }): SupportTicketRecord {
+    const now = new Date().toISOString();
     const ticket: SupportTicketRecord = {
-      ticket_id: randomUUID(),
+      ticket_id: `TKT-${randomUUID().slice(0, 6).toUpperCase()}`,
       order_id: params.order_id,
       customer_id: params.customer_id,
       category: params.category,
       status: "open",
       subject: params.subject,
-      created_at: new Date().toISOString(),
+      resolution_note: null,
+      created_at: now,
+      updated_at: now,
     };
     this.tickets.set(ticket.ticket_id, ticket);
     return { ...ticket };
+  }
+
+  updateSupportTicket(params: {
+    ticket_id: string;
+    status: SupportTicketRecord["status"];
+    resolution_note?: string | null;
+  }): SupportTicketRecord | null {
+    const ticket = this.tickets.get(params.ticket_id);
+    if (!ticket) return null;
+    ticket.status = params.status;
+    if (params.resolution_note !== undefined) {
+      ticket.resolution_note = params.resolution_note;
+    }
+    ticket.updated_at = new Date().toISOString();
+    return { ...ticket };
+  }
+
+  listTickets(customerId?: string): SupportTicketRecord[] {
+    return [...this.tickets.values()]
+      .filter((t) => !customerId || t.customer_id === customerId)
+      .map((t) => ({ ...t }));
   }
 
   getDeliveryLogs(): ReadonlyArray<NotificationDispatchRecord> {
