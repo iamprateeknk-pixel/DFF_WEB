@@ -92,6 +92,30 @@ interface OverviewResponse {
   }>;
 }
 
+interface ProfitSummaryDto {
+  orders_analyzed: number;
+  total_net_revenue_excl_tax_paise: number;
+  total_variable_cost_paise: number;
+  total_contribution_margin_paise: number;
+  average_margin_bps: number;
+  orders: Array<{
+    order_id: string;
+    net_revenue_excl_tax_paise: number;
+    total_variable_cost_paise: number;
+    contribution_margin_paise: number;
+    contribution_margin_bps: number;
+  }>;
+}
+
+interface AbandonedCartDto {
+  cart_id: string;
+  customer_id: string;
+  subtotal_paise: number;
+  marketing_consented: boolean;
+  reminder_sent: boolean;
+  recovered_order_id?: string | null;
+}
+
 export function AdminApp() {
   const [active, setActive] = useState<WorkspaceId>("dashboard");
   const [session, setSession] = useState<AdminStaffSession>(DEFAULT_ADMIN_SESSION);
@@ -99,10 +123,17 @@ export function AdminApp() {
   const [cmdQuery, setCmdQuery] = useState("");
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [profitSummary, setProfitSummary] = useState<ProfitSummaryDto | null>(null);
+  const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCartDto[]>([]);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [overviewStatus, setOverviewStatus] = useState<string | null>(null);
 
   const refreshOverview = useCallback(async () => {
-    const res = await adminFetch<OverviewResponse>("/v1/admin/overview", session);
+    const [res, profitRes, cartRes] = await Promise.all([
+      adminFetch<OverviewResponse>("/v1/admin/overview", session),
+      adminFetch<ProfitSummaryDto>("/v1/admin/analytics/profit", session),
+      adminFetch<{ abandoned_carts: AbandonedCartDto[] }>("/v1/admin/abandoned-carts", session),
+    ]);
     if (res.ok) {
       setOverview(res.data);
       setOverviewStatus(null);
@@ -112,7 +143,33 @@ export function AdminApp() {
     } else {
       setOverviewStatus(res.message);
     }
+    if (profitRes.ok) {
+      setProfitSummary(profitRes.data);
+    }
+    if (cartRes.ok && Array.isArray(cartRes.data.abandoned_carts)) {
+      setAbandonedCarts(cartRes.data.abandoned_carts);
+    }
   }, [session]);
+
+  const handleDispatchAbandonedRecovery = async () => {
+    setRecoveryNotice(null);
+    const res = await adminFetch<{
+      results: Array<{ cart_id: string; status: string }>;
+    }>("/v1/admin/abandoned-carts/dispatch", session, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    if (res.ok) {
+      const sentCount = res.data.results.filter((r) => r.status === "sent").length;
+      const suppressedCount = res.data.results.filter((r) => r.status.startsWith("suppressed")).length;
+      setRecoveryNotice(
+        `Recovery batch complete: ${sentCount} sent to consented shoppers, ${suppressedCount} suppressed (consent/cap), ${res.data.results.length} evaluated.`,
+      );
+      void refreshOverview();
+    } else {
+      setRecoveryNotice(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
 
   useEffect(() => {
     if (active === "dashboard") {
@@ -425,6 +482,126 @@ export function AdminApp() {
                   </p>
                 )}
               </section>
+
+              {/* Contribution Margin / Profit Analytics & Consent-Gated Abandoned Cart Recovery (V1.3 Sec 14) */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
+                <section
+                  style={{
+                    backgroundColor: dffColors.white,
+                    border: `1px solid ${dffColors.border}`,
+                    borderRadius: "8px",
+                    padding: "20px",
+                  }}
+                >
+                  <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>
+                    Contribution Margin Analytics (Excl. GST)
+                  </h2>
+                  {profitSummary ? (
+                    <div style={{ display: "grid", gap: "8px", fontSize: "0.8125rem" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                        <div style={{ padding: "10px", borderRadius: "6px", backgroundColor: dffColors.ivory }}>
+                          <div style={{ color: dffColors.mutedText }}>Net Revenue (Excl. GST)</div>
+                          <strong>{formatPaiseToInr(profitSummary.total_net_revenue_excl_tax_paise)}</strong>
+                        </div>
+                        <div style={{ padding: "10px", borderRadius: "6px", backgroundColor: "#EEF5EF" }}>
+                          <div style={{ color: dffColors.mutedText }}>Contribution Margin</div>
+                          <strong style={{ color: dffColors.sage }}>
+                            {formatPaiseToInr(profitSummary.total_contribution_margin_paise)} (
+                            {(profitSummary.average_margin_bps / 100).toFixed(2)}%)
+                          </strong>
+                        </div>
+                      </div>
+                      <div style={{ color: dffColors.mutedText }}>
+                        Orders analyzed: {profitSummary.orders_analyzed} • Variable costs (COGS,
+                        packaging, freight, gateway, ads):{" "}
+                        {formatPaiseToInr(profitSummary.total_variable_cost_paise)}
+                      </div>
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                      Sign in as Owner, Manager, or Accountant to view integer-paise contribution
+                      margin metrics.
+                    </p>
+                  )}
+                </section>
+
+                <section
+                  style={{
+                    backgroundColor: dffColors.white,
+                    border: `1px solid ${dffColors.border}`,
+                    borderRadius: "8px",
+                    padding: "20px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <h2 style={{ margin: 0, fontSize: "1rem" }}>
+                      Abandoned Cart Recovery ({abandonedCarts.length})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => void handleDispatchAbandonedRecovery()}
+                      style={{
+                        minHeight: "32px",
+                        padding: "0 12px",
+                        borderRadius: "6px",
+                        border: "none",
+                        backgroundColor: dffColors.brandNavy,
+                        color: dffColors.white,
+                        fontSize: "0.75rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      Run Consent-Gated Batch
+                    </button>
+                  </div>
+                  {recoveryNotice && (
+                    <div style={{ fontSize: "0.75rem", color: dffColors.deepNavy, fontWeight: 600 }}>
+                      {recoveryNotice}
+                    </div>
+                  )}
+                  {abandonedCarts.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+                      No abandoned carts queued. Recovery strictly suppresses unconsented shoppers
+                      and enforces frequency caps.
+                    </p>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      {abandonedCarts.map((c) => (
+                        <div
+                          key={c.cart_id}
+                          style={{
+                            padding: "8px 10px",
+                            borderRadius: "6px",
+                            backgroundColor: dffColors.ivory,
+                            fontSize: "0.75rem",
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                          }}
+                        >
+                          <span>
+                            <strong>{c.cart_id}</strong> ({c.customer_id}) •{" "}
+                            {formatPaiseToInr(c.subtotal_paise)}
+                          </span>
+                          <span style={{ color: c.marketing_consented ? dffColors.sage : "#B91C1C", fontWeight: 600 }}>
+                            {c.recovered_order_id
+                              ? `Recovered (${c.recovered_order_id})`
+                              : c.reminder_sent
+                                ? "Sent"
+                                : c.marketing_consented
+                                  ? "Consented"
+                                  : "Suppressed (No Consent)"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
             </div>
           )}
 

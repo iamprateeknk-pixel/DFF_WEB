@@ -53,6 +53,9 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
   const canManage = hasPermission(principal, "shipping.manage");
 
   const [policies, setPolicies] = useState<CourierPolicyRule[]>(INITIAL_POLICIES);
+  const [draftEdits, setDraftEdits] = useState<
+    Record<string, { priority: string; maxWeightG: string; excludedPins: string }>
+  >({});
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [simPin, setSimPin] = useState("302001");
   const [simWeightG, setSimWeightG] = useState(1000);
@@ -103,6 +106,11 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
           p.provider_service_id === rule.provider_service_id ? res.data.policy : p,
         ),
       );
+      setDraftEdits((prev) => {
+        const next = { ...prev };
+        delete next[rule.provider_service_id];
+        return next;
+      });
       setStatusBanner(`Saved live policy v${res.data.policy.version} for ${rule.service_name}.`);
     } else if (res.status === 0) {
       setPolicies((prev) =>
@@ -116,6 +124,43 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
     } else {
       setStatusBanner(`Rejected (${res.status}): ${res.message}`);
     }
+  };
+
+  const getDraft = (p: CourierPolicyRule) =>
+    draftEdits[p.provider_service_id] ?? {
+      priority: String(p.priority),
+      maxWeightG: p.max_weight_g !== null ? String(p.max_weight_g) : "",
+      excludedPins: p.excluded_pins.join(", "),
+    };
+
+  const updateDraft = (
+    p: CourierPolicyRule,
+    field: "priority" | "maxWeightG" | "excludedPins",
+    value: string,
+  ) => {
+    const cur = getDraft(p);
+    setDraftEdits((prev) => ({
+      ...prev,
+      [p.provider_service_id]: { ...cur, [field]: value },
+    }));
+  };
+
+  const saveRuleEdits = async (p: CourierPolicyRule) => {
+    const d = getDraft(p);
+    const parsedPriority = Math.max(1, Number.parseInt(d.priority, 10) || p.priority);
+    const parsedMaxWeight =
+      d.maxWeightG.trim() === ""
+        ? null
+        : Math.max(100, Number.parseInt(d.maxWeightG, 10) || (p.max_weight_g ?? 5000));
+    const parsedPins = d.excludedPins
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => /^\d{6}$/.test(s));
+    await patchPolicy(p, {
+      priority: parsedPriority,
+      max_weight_g: parsedMaxWeight,
+      excluded_pins: parsedPins,
+    });
   };
 
   const eligibleSimulation = useMemo(() => {
@@ -171,66 +216,140 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
                 <th style={{ padding: "10px 8px" }}>Status</th>
                 <th style={{ padding: "10px 8px" }}>Priority</th>
                 <th style={{ padding: "10px 8px" }}>COD</th>
-                <th style={{ padding: "10px 8px" }}>Max Weight</th>
+                <th style={{ padding: "10px 8px" }}>Max Weight (g)</th>
                 <th style={{ padding: "10px 8px" }}>Max Freight</th>
-                <th style={{ padding: "10px 8px" }}>Excluded PINs</th>
-                <th style={{ padding: "10px 8px" }}>Version</th>
+                <th style={{ padding: "10px 8px" }}>Excluded PINs (6-digit)</th>
+                <th style={{ padding: "10px 8px" }}>Save / Ver</th>
               </tr>
             </thead>
             <tbody>
-              {policies.map((p) => (
-                <tr key={p.provider_service_id} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
-                  <td style={{ padding: "12px 8px", fontWeight: 600 }}>
-                    {p.service_name}
-                    <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
-                      {p.provider_service_id}
-                    </div>
-                  </td>
-                  <td style={{ padding: "12px 8px" }}>
-                    <button
-                      type="button"
-                      onClick={() => void patchPolicy(p, { enabled: !p.enabled })}
-                      style={{
-                        minHeight: "34px",
-                        padding: "4px 12px",
-                        borderRadius: "6px",
-                        border: "none",
-                        backgroundColor: p.enabled ? dffColors.sage : "#DC2626",
-                        color: dffColors.white,
-                        fontWeight: 600,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {p.enabled ? "Enabled" : "Disabled"}
-                    </button>
-                  </td>
-                  <td style={{ padding: "12px 8px" }}>#{p.priority}</td>
-                  <td style={{ padding: "12px 8px" }}>
-                    <button
-                      type="button"
-                      onClick={() => void patchPolicy(p, { cod_allowed: !p.cod_allowed })}
-                      style={{
-                        minHeight: "32px",
-                        padding: "4px 10px",
-                        borderRadius: "6px",
-                        border: `1px solid ${dffColors.border}`,
-                        backgroundColor: p.cod_allowed ? dffColors.champagne : dffColors.ivory,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {p.cod_allowed ? "Allowed" : "Prepaid Only"}
-                    </button>
-                  </td>
-                  <td style={{ padding: "12px 8px" }}>{p.max_weight_g ? `${p.max_weight_g} g` : "—"}</td>
-                  <td style={{ padding: "12px 8px" }}>
-                    {p.max_freight_paise !== null ? formatPaiseToInr(p.max_freight_paise) : "—"}
-                  </td>
-                  <td style={{ padding: "12px 8px" }}>
-                    {p.excluded_pins.length > 0 ? p.excluded_pins.join(", ") : "None"}
-                  </td>
-                  <td style={{ padding: "12px 8px" }}>v{p.version}</td>
-                </tr>
-              ))}
+              {policies.map((p) => {
+                const d = getDraft(p);
+                const hasEdit = Boolean(draftEdits[p.provider_service_id]);
+                return (
+                  <tr key={p.provider_service_id} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                    <td style={{ padding: "12px 8px", fontWeight: 600 }}>
+                      {p.service_name}
+                      <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                        {p.provider_service_id}
+                      </div>
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <button
+                        type="button"
+                        onClick={() => void patchPolicy(p, { enabled: !p.enabled })}
+                        style={{
+                          minHeight: "34px",
+                          padding: "4px 12px",
+                          borderRadius: "6px",
+                          border: "none",
+                          backgroundColor: p.enabled ? dffColors.sage : "#DC2626",
+                          color: dffColors.white,
+                          fontWeight: 600,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {p.enabled ? "Enabled" : "Disabled"}
+                      </button>
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <input
+                        type="number"
+                        min={1}
+                        max={99}
+                        aria-label={`Priority for ${p.service_name}`}
+                        value={d.priority}
+                        onChange={(e) => updateDraft(p, "priority", e.target.value)}
+                        style={{
+                          width: "56px",
+                          minHeight: "32px",
+                          padding: "4px 6px",
+                          borderRadius: "6px",
+                          border: `1px solid ${dffColors.border}`,
+                        }}
+                      />
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <button
+                        type="button"
+                        onClick={() => void patchPolicy(p, { cod_allowed: !p.cod_allowed })}
+                        style={{
+                          minHeight: "32px",
+                          padding: "4px 10px",
+                          borderRadius: "6px",
+                          border: `1px solid ${dffColors.border}`,
+                          backgroundColor: p.cod_allowed ? dffColors.champagne : dffColors.ivory,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {p.cod_allowed ? "Allowed" : "Prepaid Only"}
+                      </button>
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <input
+                        type="number"
+                        min={100}
+                        step={100}
+                        aria-label={`Max weight for ${p.service_name}`}
+                        value={d.maxWeightG}
+                        onChange={(e) => updateDraft(p, "maxWeightG", e.target.value)}
+                        placeholder="No cap"
+                        style={{
+                          width: "84px",
+                          minHeight: "32px",
+                          padding: "4px 6px",
+                          borderRadius: "6px",
+                          border: `1px solid ${dffColors.border}`,
+                        }}
+                      />
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      {p.max_freight_paise !== null ? formatPaiseToInr(p.max_freight_paise) : "—"}
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <input
+                        type="text"
+                        aria-label={`Excluded PINs for ${p.service_name}`}
+                        value={d.excludedPins}
+                        onChange={(e) => updateDraft(p, "excludedPins", e.target.value)}
+                        placeholder="302099, 110099"
+                        style={{
+                          width: "140px",
+                          minHeight: "32px",
+                          padding: "4px 6px",
+                          borderRadius: "6px",
+                          border: `1px solid ${dffColors.border}`,
+                          fontSize: "0.75rem",
+                        }}
+                      />
+                    </td>
+                    <td style={{ padding: "12px 8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <button
+                          type="button"
+                          onClick={() => void saveRuleEdits(p)}
+                          style={{
+                            minHeight: "30px",
+                            padding: "2px 10px",
+                            borderRadius: "6px",
+                            border: "none",
+                            backgroundColor: hasEdit ? dffColors.brandNavy : dffColors.ivory,
+                            color: hasEdit ? dffColors.white : dffColors.brandNavy,
+                            fontSize: "0.75rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          Save
+                        </button>
+                        <span style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                          v{p.version}
+                        </span>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

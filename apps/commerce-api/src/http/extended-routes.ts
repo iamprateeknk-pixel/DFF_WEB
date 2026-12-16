@@ -1445,7 +1445,15 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
   }
 
   if (method === "GET" && path === "/v1/admin/analytics/profit" && deps.growthAnalytics) {
-    if (!requireStaff("finance.reconcile") && !requireStaff("orders.read")) return true;
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (
+      !principal ||
+      (!hasPermission(principal, "finance.reconcile") &&
+        !hasPermission(principal, "orders.read"))
+    ) {
+      err(403, "FORBIDDEN", "Missing finance.reconcile or orders.read permission.", false);
+      return true;
+    }
     json(200, deps.growthAnalytics.getProfitSummary(), "private, no-store");
     return true;
   }

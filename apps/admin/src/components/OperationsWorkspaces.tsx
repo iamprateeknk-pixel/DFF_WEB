@@ -282,6 +282,11 @@ export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [fromPath, setFromPath] = useState("/diwali-gifts");
   const [toPath, setToPath] = useState("/gifting");
+  const [journalTitle, setJournalTitle] = useState("How to Identify Authentic Kashmiri Mamra Almonds");
+  const [journalSlug, setJournalSlug] = useState("identify-authentic-mamra-almonds");
+  const [journalSummary, setJournalSummary] = useState(
+    "A buyer guide to natural oil content, shell grading, and cool-dry home storage.",
+  );
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadCms = useCallback(async () => {
@@ -363,6 +368,29 @@ export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession
     }
   };
 
+  const handlePublishJournal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await adminFetch<{ article: { slug: string; title: string } }>(
+      "/v1/admin/journal",
+      session,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: journalSlug.trim().toLowerCase(),
+          title: journalTitle.trim(),
+          summary: journalSummary.trim(),
+          body_markdown: journalSummary.trim(),
+          status: "published",
+        }),
+      },
+    );
+    if (res.ok) {
+      setMsg(`Published Journal article "${res.data.article.title}" live on /journal!`);
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px", display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -426,6 +454,21 @@ export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession
         </div>
       </div>
 
+      {/* Journal CMS Publisher (V1.3 Sec 13) */}
+      <form onSubmit={handlePublishJournal} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "grid", gap: "8px" }}>
+        <strong style={{ fontSize: "0.9375rem" }}>Journal CMS Publisher (Live on Storefront /journal)</strong>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 220px", gap: "8px" }}>
+          <input required value={journalTitle} onChange={(e) => setJournalTitle(e.target.value)} placeholder="Article Title" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          <input required value={journalSlug} onChange={(e) => setJournalSlug(e.target.value)} placeholder="url-slug" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+        </div>
+        <textarea rows={2} required value={journalSummary} onChange={(e) => setJournalSummary(e.target.value)} placeholder="Reviewed buyer guide summary & storage notes..." style={{ padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+        <div>
+          <button type="submit" style={{ minHeight: "36px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Publish Journal Article (cms.publish)
+          </button>
+        </div>
+      </form>
+
       {/* SEO Canonical Redirect Registry */}
       <form onSubmit={handleSaveRedirect} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
         <strong style={{ fontSize: "0.875rem" }}>SEO 301 Redirect Rule:</strong>
@@ -462,6 +505,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [quoteCompany, setQuoteCompany] = useState("Jaipur Heritage Hotels Pvt. Ltd.");
   const [quoteBoxes, setQuoteBoxes] = useState(30);
+  const [codOrderId, setCodOrderId] = useState("DFF-2026-00412");
 
   const loadFinance = useCallback(async () => {
     const res = await adminFetch<FinancePayload>("/v1/admin/finance", session);
@@ -498,6 +542,37 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
     if (res.ok) {
       setMsg("Created formal corporate GST Quotation.");
       void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const approveQuotation = async (quoteId: string) => {
+    const res = await adminFetch<{ quotation: { quote_number: string; status: string } }>(
+      `/v1/admin/finance/quotations/${encodeURIComponent(quoteId)}/approve`,
+      session,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    if (res.ok) {
+      setMsg(`Approved quotation ${res.data.quotation.quote_number} (${res.data.quotation.status}).`);
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const advanceCodStatus = async (targetStatus: "cod_collected" | "cod_remitted") => {
+    if (!codOrderId.trim()) return;
+    const res = await adminFetch<{ order_id: string; cod_status: string }>(
+      "/v1/admin/finance/cod-status",
+      session,
+      {
+        method: "POST",
+        body: JSON.stringify({ order_id: codOrderId.trim(), target_status: targetStatus }),
+      },
+    );
+    if (res.ok) {
+      setMsg(`Order ${res.data.order_id} COD lifecycle advanced to ${res.data.cod_status}.`);
     } else {
       setMsg(`Rejected (${res.status}): ${res.message}`);
     }
@@ -565,7 +640,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
         </div>
       </div>
 
-      {/* Quotations, Delivery Challans & Gateway Settlements (V1.3 Sec 08) */}
+      {/* Quotations, Delivery Challans, COD Lifecycle & Gateway Settlements (V1.3 Sec 08) */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
         <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "8px" }}>
           <strong>Corporate Quotations ({fin?.quotations.length ?? 0})</strong>
@@ -575,20 +650,57 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
             Generate GST Quotation
           </button>
           {(fin?.quotations ?? []).map((q) => (
-            <div key={q.id} style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
-              <code>{q.quote_number}</code> — {q.customer_or_company} ({formatPaiseToInr(q.total_paise)})
+            <div key={q.id} style={{ fontSize: "0.75rem", color: dffColors.mutedText, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", padding: "6px 8px", borderRadius: "6px", backgroundColor: dffColors.ivory }}>
+              <span>
+                <code>{q.quote_number}</code> — {q.customer_or_company} ({formatPaiseToInr(q.total_paise)}) •{" "}
+                <strong>{q.status}</strong>
+              </span>
+              {q.status !== "approved" && q.status !== "converted" && (
+                <button
+                  type="button"
+                  onClick={() => void approveQuotation(q.id)}
+                  style={{ minHeight: "26px", padding: "0 8px", borderRadius: "4px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontSize: "0.7rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Approve
+                </button>
+              )}
             </div>
           ))}
         </div>
 
         <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "8px" }}>
-          <strong>Delivery Challans &amp; Settlements</strong>
+          <strong>Delivery Challans, COD Remittance &amp; Settlements</strong>
           <button type="button" onClick={() => void createChallan()} style={{ minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
             Issue Branch Transfer Challan
           </button>
           <button type="button" onClick={() => void reconcileSettlement()} style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
             Reconcile Gateway Settlement UTR
           </button>
+          <div style={{ borderTop: `1px solid ${dffColors.border}`, paddingTop: "8px", marginTop: "4px", display: "grid", gap: "6px" }}>
+            <span style={{ fontSize: "0.75rem", fontWeight: 700 }}>COD Lifecycle (cod_due → cod_collected → cod_remitted)</span>
+            <input
+              value={codOrderId}
+              onChange={(e) => setCodOrderId(e.target.value)}
+              placeholder="COD Order ID"
+              style={{ minHeight: "32px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.75rem" }}
+            />
+            <div style={{ display: "flex", gap: "6px" }}>
+              <button
+                type="button"
+                onClick={() => void advanceCodStatus("cod_collected")}
+                style={{ flex: 1, minHeight: "32px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+              >
+                Mark Collected
+              </button>
+              <button
+                type="button"
+                onClick={() => void advanceCodStatus("cod_remitted")}
+                style={{ flex: 1, minHeight: "32px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+              >
+                Mark Remitted
+              </button>
+            </div>
+          </div>
           {(fin?.challans ?? []).map((c) => (
             <div key={c.id} style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
               <code>{c.challan_number}</code> — {c.destination_summary}
@@ -693,20 +805,41 @@ export function CustomersSupportWorkspace({ session }: { session: AdminStaffSess
 /* ============================================================================
  * 5. Integration Hub, Outbox DLQ Replay & Append-Only Redacted Audit Trail
  * ============================================================================ */
+interface OutboxEventDto {
+  id: string;
+  event_type: string;
+  aggregate_id: string;
+  state: string;
+  attempts: number;
+  last_error?: string | null;
+}
+
 export function IntegrationSettingsWorkspace({ session }: { session: AdminStaffSession }) {
   const [providers, setProviders] = useState<
     Array<{ provider: string; mode: string; healthy: boolean; masked_credential: string }>
   >([]);
+  const [outbox, setOutbox] = useState<{
+    pending: OutboxEventDto[];
+    dead_letter: OutboxEventDto[];
+    dispatched: OutboxEventDto[];
+  }>({ pending: [], dead_letter: [], dispatched: [] });
+  const [outboxNotice, setOutboxNotice] = useState<string | null>(null);
   const [auditEvents, setAuditEvents] = useState<
     Array<{ id: string; actor_id: string; action: string; resource_type: string; resource_id: string; created_at: string }>
   >([]);
   const [accessMsg, setAccessMsg] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
-    const healthRes = await adminFetch<{ providers: typeof providers }>(
-      "/v1/admin/integrations/health",
-      session,
-    );
+    const [healthRes, outboxRes, auditRes] = await Promise.all([
+      adminFetch<{ providers: typeof providers }>("/v1/admin/integrations/health", session),
+      adminFetch<{
+        pending: OutboxEventDto[];
+        dead_letter: OutboxEventDto[];
+        dispatched: OutboxEventDto[];
+      }>("/v1/admin/outbox", session),
+      adminFetch<{ events: typeof auditEvents }>("/v1/admin/audit-events", session),
+    ]);
+
     if (healthRes.ok) {
       setProviders(healthRes.data.providers);
       setAccessMsg(null);
@@ -717,14 +850,29 @@ export function IntegrationSettingsWorkspace({ session }: { session: AdminStaffS
       );
     }
 
-    const auditRes = await adminFetch<{ events: typeof auditEvents }>(
-      "/v1/admin/audit-events",
-      session,
-    );
+    if (outboxRes.ok) {
+      setOutbox(outboxRes.data);
+    }
+
     if (auditRes.ok) {
       setAuditEvents(auditRes.data.events);
     }
   }, [session]);
+
+  const handleReplayDlq = async (eventId: string) => {
+    setOutboxNotice(null);
+    const res = await adminFetch<{ event_id: string; state: string }>(
+      `/v1/admin/outbox/${encodeURIComponent(eventId)}/replay`,
+      session,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    if (res.ok) {
+      setOutboxNotice(`Re-queued dead-letter event ${res.data.event_id} back to pending.`);
+      void loadSettings();
+    } else {
+      setOutboxNotice(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
 
   useEffect(() => {
     void loadSettings();
@@ -762,6 +910,49 @@ export function IntegrationSettingsWorkspace({ session }: { session: AdminStaffS
                   {p.healthy ? <CheckCircle2 size={15} /> : <Shield size={15} />}
                   {p.healthy ? "Healthy" : "Standby"}
                 </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Durable Outbox & Dead-Letter Queue (DLQ) Replay (V1.3 Sec 09 / T12) */}
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+          <h3 style={{ margin: 0, fontSize: "1rem" }}>Durable Integration Outbox &amp; DLQ Replay</h3>
+          <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+            Pending: <strong>{outbox.pending.length}</strong> • Dead-Letter:{" "}
+            <strong style={{ color: outbox.dead_letter.length > 0 ? "#B91C1C" : dffColors.sage }}>
+              {outbox.dead_letter.length}
+            </strong>{" "}
+            • Dispatched: <strong>{outbox.dispatched.length}</strong>
+          </div>
+        </div>
+        {outboxNotice && (
+          <div style={{ marginBottom: "8px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>
+            {outboxNotice}
+          </div>
+        )}
+        {outbox.dead_letter.length === 0 ? (
+          <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+            Zero dead-letter events. Failed downstream provider webhooks or dispatches automatically
+            land here for audited one-click replay.
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            {outbox.dead_letter.map((ev) => (
+              <div key={ev.id} style={{ padding: "10px", borderRadius: "6px", backgroundColor: "#FEF2F2", border: "1px solid #FCA5A5", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", fontSize: "0.75rem" }}>
+                <div>
+                  <strong>{ev.event_type}</strong> (<code>{ev.aggregate_id}</code>) • Attempts: {ev.attempts}
+                  {ev.last_error && <div style={{ color: "#991B1B" }}>{ev.last_error}</div>}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleReplayDlq(ev.id)}
+                  style={{ minHeight: "30px", padding: "0 10px", borderRadius: "4px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+                >
+                  Replay Event
+                </button>
               </div>
             ))}
           </div>
