@@ -1,72 +1,214 @@
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, PackageCheck, ScanBarcode, ShieldAlert } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  PackageCheck,
+  ScanBarcode,
+  ShieldAlert,
+  Truck,
+} from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { adminFetch, type AdminStaffSession } from "../lib/admin-api";
 
 type Stage = "reserved" | "picked" | "packing" | "qc_passed" | "ready" | "handed_over";
 
-export function WarehouseScanWorkspace() {
-  const expectedSku = "DFF-MAMRA-500G";
-  const [stage, setStage] = useState<Stage>("reserved");
+interface FulfillmentDto {
+  fulfillment_id: string;
+  order_id: string;
+  location_id: string;
+  expected_sku: string;
+  expected_qty: number;
+  fulfillment_status: Stage;
+  courier_service_id: string | null;
+  awb_number: string | null;
+}
+
+interface ReturnCaseDto {
+  return_id: string;
+  order_id: string;
+  sku: string;
+  quantity: number;
+  status: "quarantined" | "qc_rejected_disposed" | "qc_approved_restock";
+  qc_notes: string | null;
+}
+
+interface ParcelDto {
+  parcel_id: string;
+  order_id: string;
+  awb_number: string;
+  current_status: string;
+  exception_resolution_note?: string | null;
+}
+
+export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession }) {
+  const [tasks, setTasks] = useState<FulfillmentDto[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<string>("");
+  const [returns, setReturns] = useState<ReturnCaseDto[]>([]);
+  const [parcels, setParcels] = useState<ParcelDto[]>([]);
+
   const [scanInput, setScanInput] = useState("DFF-MAMRA-500G");
   const [lotExpiry, setLotExpiry] = useState("2027-06-30");
   const [grossWeightG, setGrossWeightG] = useState(565);
+  const [courierId, setCourierId] = useState("sr_delhivery_surface");
+  const [ndrNote, setNdrNote] = useState("NDR customer contacted — reattempt tomorrow 11 AM");
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
-  const [quarantinedReturns, setQuarantinedReturns] = useState<string[]>([]);
 
-  const handlePickScan = () => {
-    if (scanInput.trim().toUpperCase() !== expectedSku) {
-      setMessage({ type: "err", text: `Blocked (T08): Scanned SKU "${scanInput}" does not match expected ${expectedSku}.` });
-      return;
+  const loadWarehouse = useCallback(async () => {
+    const res = await adminFetch<{
+      fulfillments: FulfillmentDto[];
+      parcels: ParcelDto[];
+      returns: ReturnCaseDto[];
+    }>("/v1/admin/fulfillments", session);
+    if (res.ok) {
+      setTasks(res.data.fulfillments);
+      setParcels(res.data.parcels);
+      setReturns(res.data.returns);
+      if (!selectedTaskId && res.data.fulfillments[0]) {
+        setSelectedTaskId(res.data.fulfillments[0].fulfillment_id);
+        setScanInput(res.data.fulfillments[0].expected_sku);
+      }
     }
-    if (Date.parse(lotExpiry) <= Date.now()) {
-      setMessage({ type: "err", text: `Blocked (FEFO / T08): Lot expiry ${lotExpiry} is expired.` });
-      return;
+  }, [session, selectedTaskId]);
+
+  useEffect(() => {
+    void loadWarehouse();
+  }, [loadWarehouse]);
+
+  const activeTask =
+    tasks.find((t) => t.fulfillment_id === selectedTaskId) ??
+    tasks[0] ?? {
+      fulfillment_id: "local_demo",
+      order_id: "DFF-2026-8841",
+      location_id: "loc_jaipur_hq",
+      expected_sku: "DFF-MAMRA-500G",
+      expected_qty: 1,
+      fulfillment_status: "reserved" as Stage,
+      courier_service_id: null,
+      awb_number: null,
+    };
+
+  const runStage = async (endpoint: string, body: Record<string, unknown>, okLabel: string) => {
+    const res = await adminFetch<{ fulfillment: FulfillmentDto }>(endpoint, session, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    if (res.ok) {
+      setMessage({ type: "ok", text: okLabel });
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: `Blocked (${res.status}): ${res.message}` });
     }
-    setStage("picked");
-    setMessage({ type: "ok", text: `Picked verified SKU ${expectedSku} (Lot exp ${lotExpiry}).` });
   };
 
-  const handlePack = () => {
-    if (grossWeightG <= 0) {
-      setMessage({ type: "err", text: "Gross weight must be positive." });
-      return;
+  const handleCreateTask = async () => {
+    const res = await adminFetch<{ fulfillment: FulfillmentDto }>("/v1/admin/fulfillments", session, {
+      method: "POST",
+      body: JSON.stringify({ expected_sku: "DFF-MAMRA-500G", expected_qty: 1 }),
+    });
+    if (res.ok) {
+      setSelectedTaskId(res.data.fulfillment.fulfillment_id);
+      setScanInput(res.data.fulfillment.expected_sku);
+      setMessage({ type: "ok", text: `Created task for ${res.data.fulfillment.order_id}.` });
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: res.message });
     }
-    setStage("packing");
-    setMessage({ type: "ok", text: `Packed & weighed (${grossWeightG}g gross). Ready for independent QC.` });
   };
 
-  const handleQc = () => {
-    setStage("qc_passed");
-    setMessage({ type: "ok", text: "QC Passed & seal verified. Eligible for AWB assignment." });
+  const handleReceiveReturn = async () => {
+    const res = await adminFetch<{ return_case: ReturnCaseDto }>("/v1/admin/returns", session, {
+      method: "POST",
+      body: JSON.stringify({
+        order_id: activeTask.order_id,
+        sku: activeTask.expected_sku,
+        quantity: 1,
+      }),
+    });
+    if (res.ok) {
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: res.message });
+    }
   };
 
-  const handleAssignAwb = () => {
-    setStage("ready");
-    setMessage({ type: "ok", text: "AWB DLV9941028 assigned (Delhivery Surface). NOT marked shipped until carrier handover." });
+  const handleReturnDisposition = async (
+    returnId: string,
+    disposition: "qc_rejected_disposed" | "qc_approved_restock",
+  ) => {
+    const res = await adminFetch<{ return_case: ReturnCaseDto }>(
+      `/v1/admin/returns/${encodeURIComponent(returnId)}/disposition`,
+      session,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          disposition,
+          qc_notes:
+            disposition === "qc_approved_restock"
+              ? "Outer carton RTO unopened; inner nitrogen seal intact"
+              : "Pouch seal compromised; disposed per FSSAI food safety SOP",
+        }),
+      },
+    );
+    if (res.ok) {
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: res.message });
+    }
   };
 
-  const handleHandover = () => {
-    setStage("handed_over");
-    setMessage({ type: "ok", text: "Manifest handover confirmed — parcel transitioned to picked_up." });
+  const handleNdrResolution = async (parcelId: string, status: "ndr" | "rto" | "in_transit") => {
+    const res = await adminFetch(`/v1/admin/parcels/${encodeURIComponent(parcelId)}/exception`, session, {
+      method: "POST",
+      body: JSON.stringify({ status, resolution_note: ndrNote }),
+    });
+    if (res.ok) {
+      setMessage({ type: "ok", text: `Recorded ${status.toUpperCase()} resolution on ${parcelId}.` });
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: res.message });
+    }
   };
 
-  const logFoodReturn = () => {
-    setQuarantinedReturns((prev) => [
-      `RET-${100 + prev.length + 1} (${expectedSku}) — QUARANTINED (auto_restock=false)`,
-      ...prev,
-    ]);
-  };
+  const stage = activeTask.fulfillment_status;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-          <ScanBarcode size={18} color={dffColors.brandNavy} />
-          <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Warehouse Pick / Pack / QC / Handover Station (T08)</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <ScanBarcode size={18} color={dffColors.brandNavy} />
+            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>
+              Warehouse Pick / Pack / QC / Handover Station (T08 Live API)
+            </h2>
+          </div>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+            {tasks.length > 0 && (
+              <select
+                value={activeTask.fulfillment_id}
+                onChange={(e) => setSelectedTaskId(e.target.value)}
+                style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}
+              >
+                {tasks.map((t) => (
+                  <option key={t.fulfillment_id} value={t.fulfillment_id}>
+                    {t.order_id} ({t.fulfillment_status})
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleCreateTask()}
+              style={{ minHeight: "34px", padding: "0 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+            >
+              + New Fulfillment Task
+            </button>
+          </div>
         </div>
+
         <p style={{ margin: "0 0 14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Order <code>DFF-2026-8841</code> • Expected SKU: <code>{expectedSku}</code> • Current Stage:{" "}
+          Order <code>{activeTask.order_id}</code> • Expected SKU: <code>{activeTask.expected_sku}</code> • Current Stage:{" "}
           <strong style={{ color: dffColors.brandNavy, textTransform: "uppercase" }}>{stage}</strong>
+          {activeTask.awb_number ? ` • AWB: ${activeTask.awb_number}` : ""}
         </p>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginBottom: "14px" }}>
@@ -96,26 +238,90 @@ export function WarehouseScanWorkspace() {
               style={{ minHeight: "36px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
             />
           </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600 }}>
+            Courier for AWB
+            <select
+              value={courierId}
+              onChange={(e) => setCourierId(e.target.value)}
+              style={{ minHeight: "36px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+            >
+              <option value="sr_delhivery_surface">Delhivery Surface (Enabled)</option>
+              <option value="sr_xpressbees">XpressBees Standard (Enabled)</option>
+              <option value="sr_bluedart_air">BlueDart Air (Disabled — test T05 block)</option>
+            </select>
+          </label>
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "14px" }}>
-          <button type="button" disabled={stage !== "reserved"} onClick={handlePickScan} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "reserved" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "reserved" ? "pointer" : "not-allowed" }}>
+          <button
+            type="button"
+            disabled={stage !== "reserved"}
+            onClick={() =>
+              void runStage(
+                `/v1/admin/fulfillments/${activeTask.fulfillment_id}/pick`,
+                { scanned_sku: scanInput, lot_id: "LOT-2026-JPR", lot_expiry_iso: lotExpiry },
+                `Picked verified SKU ${scanInput} (FEFO lot exp ${lotExpiry}).`,
+              )
+            }
+            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "reserved" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "reserved" ? "pointer" : "not-allowed" }}
+          >
             1. Scan &amp; Pick
           </button>
-          <button type="button" disabled={stage !== "picked"} onClick={handlePack} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "picked" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "picked" ? "pointer" : "not-allowed" }}>
+          <button
+            type="button"
+            disabled={stage !== "picked"}
+            onClick={() =>
+              void runStage(
+                `/v1/admin/fulfillments/${activeTask.fulfillment_id}/pack`,
+                { scanned_sku: scanInput, gross_weight_g: grossWeightG },
+                `Packed & weighed (${grossWeightG}g gross). Ready for independent QC.`,
+              )
+            }
+            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "picked" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "picked" ? "pointer" : "not-allowed" }}
+          >
             2. Pack &amp; Weigh
           </button>
-          <button type="button" disabled={stage !== "packing"} onClick={handleQc} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "packing" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "packing" ? "pointer" : "not-allowed" }}>
+          <button
+            type="button"
+            disabled={stage !== "packing"}
+            onClick={() =>
+              void runStage(
+                `/v1/admin/fulfillments/${activeTask.fulfillment_id}/qc`,
+                {},
+                "Independent QC Passed. Ready for eligible AWB assignment.",
+              )
+            }
+            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "packing" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "packing" ? "pointer" : "not-allowed" }}
+          >
             3. Pass QC
           </button>
-          <button type="button" disabled={stage !== "qc_passed"} onClick={handleAssignAwb} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "qc_passed" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "qc_passed" ? "pointer" : "not-allowed" }}>
+          <button
+            type="button"
+            disabled={stage !== "qc_passed"}
+            onClick={() =>
+              void runStage(
+                `/v1/admin/parcels/${activeTask.fulfillment_id}/assign`,
+                { courier_service_id: courierId },
+                `Eligible AWB assigned (${courierId}). NOT marked shipped until carrier handover.`,
+              )
+            }
+            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "qc_passed" ? dffColors.brandNavy : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "qc_passed" ? "pointer" : "not-allowed" }}
+          >
             4. Assign Eligible AWB
           </button>
-          <button type="button" disabled={stage !== "ready"} onClick={handleHandover} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "ready" ? dffColors.sage : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "ready" ? "pointer" : "not-allowed" }}>
+          <button
+            type="button"
+            disabled={stage !== "ready"}
+            onClick={() =>
+              void runStage(
+                `/v1/admin/fulfillments/${activeTask.fulfillment_id}/handover`,
+                {},
+                "Manifest handover confirmed — Branded Tracking timeline updated.",
+              )
+            }
+            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "ready" ? dffColors.sage : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "ready" ? "pointer" : "not-allowed" }}
+          >
             5. Confirm Carrier Handover
-          </button>
-          <button type="button" onClick={() => { setStage("reserved"); setMessage(null); }} style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, cursor: "pointer" }}>
-            Reset Demo
           </button>
         </div>
 
@@ -127,23 +333,72 @@ export function WarehouseScanWorkspace() {
         )}
       </div>
 
-      {/* Food Return Quarantine */}
+      {/* NDR / RTO Parcel Exception Desk (V1.3 Section 09) */}
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+          <Truck size={18} color={dffColors.brandNavy} />
+          <strong>Active Parcels &amp; NDR / RTO Exception Resolution (Sec 09)</strong>
+        </div>
+        <div style={{ display: "flex", gap: "8px", marginBottom: "12px", flexWrap: "wrap" }}>
+          <input
+            value={ndrNote}
+            onChange={(e) => setNdrNote(e.target.value)}
+            placeholder="Resolution note for customer tracking timeline..."
+            style={{ flex: 1, minWidth: "240px", minHeight: "36px", padding: "4px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}
+          />
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {parcels.map((pcl) => (
+            <div key={pcl.parcel_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", padding: "10px 12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}>
+              <div>
+                <strong>{pcl.parcel_id}</strong> ({pcl.order_id}) • AWB <code>{pcl.awb_number}</code> • Status:{" "}
+                <strong>{pcl.current_status}</strong>
+              </div>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button type="button" onClick={() => void handleNdrResolution(pcl.parcel_id, "ndr")} style={{ minHeight: "30px", padding: "2px 8px", borderRadius: "4px", border: "1px solid #D97706", backgroundColor: "#FFFBEB", color: "#92400E", fontWeight: 600, cursor: "pointer" }}>
+                  Log NDR Follow-Up
+                </button>
+                <button type="button" onClick={() => void handleNdrResolution(pcl.parcel_id, "rto")} style={{ minHeight: "30px", padding: "2px 8px", borderRadius: "4px", border: "1px solid #DC2626", backgroundColor: "#FEF2F2", color: "#991B1B", fontWeight: 600, cursor: "pointer" }}>
+                  Mark RTO
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Food Return Quarantine & Explicit QC Disposition (V1.3 Sec 10) */}
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <ShieldAlert size={18} color="#D97706" />
             <strong>Food Return / RTO Quarantine Queue (Never Auto-Restocked)</strong>
           </div>
-          <button type="button" onClick={logFoodReturn} style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "36px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
+          <button type="button" onClick={() => void handleReceiveReturn()} style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "36px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
             <PackageCheck size={14} /> Receive Returned Pack into Quarantine
           </button>
         </div>
-        {quarantinedReturns.length > 0 && (
-          <ul style={{ margin: "12px 0 0", paddingLeft: "18px", fontSize: "0.8125rem", color: "#92400E" }}>
-            {quarantinedReturns.map((r) => (
-              <li key={r}>{r}</li>
+        {returns.length > 0 && (
+          <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
+            {returns.map((r) => (
+              <div key={r.return_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", padding: "10px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}>
+                <div>
+                  <strong>{r.order_id}</strong> • <code>{r.sku}</code> × {r.quantity} — Status:{" "}
+                  <strong>{r.status}</strong> {r.qc_notes ? `(${r.qc_notes})` : ""}
+                </div>
+                {r.status === "quarantined" && (
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <button type="button" onClick={() => void handleReturnDisposition(r.return_id, "qc_rejected_disposed")} style={{ minHeight: "30px", padding: "2px 8px", borderRadius: "4px", border: "none", backgroundColor: "#DC2626", color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+                      Reject &amp; Dispose
+                    </button>
+                    <button type="button" onClick={() => void handleReturnDisposition(r.return_id, "qc_approved_restock")} style={{ minHeight: "30px", padding: "2px 8px", borderRadius: "4px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+                      QC Pass Unopened Seal
+                    </button>
+                  </div>
+                )}
+              </div>
             ))}
-          </ul>
+          </div>
         )}
       </div>
     </div>

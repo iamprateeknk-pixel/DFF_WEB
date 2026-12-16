@@ -1,125 +1,257 @@
-import { useState } from "react";
-import { CheckCircle2, FileText, KeyRound, LayoutTemplate, RotateCcw, Shield, Ticket } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  FileText,
+  History,
+  KeyRound,
+  LayoutTemplate,
+  Monitor,
+  PlusCircle,
+  RefreshCw,
+  RotateCcw,
+  Shield,
+  Smartphone,
+  Ticket,
+} from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { formatUtcToIst } from "@dff/ui";
 import { formatPaiseToInr } from "@dff/validation";
+import { adminFetch, type AdminStaffSession } from "../lib/admin-api";
 
-export function CatalogueWorkspace() {
-  const [skus, setSkus] = useState([
-    { sku: "DFF-MAMRA-500G", name: "Iranian Mamra Almonds (500g)", netG: 500, grossG: 560, pricePaise: 162500, stock: 18, status: "published" as "published" | "archived" },
-    { sku: "DFF-W180-500G", name: "Jumbo Whole Cashews W180 (500g)", netG: 500, grossG: 555, pricePaise: 76900, stock: 31, status: "published" as "published" | "archived" },
-    { sku: "DFF-WAL-500G", name: "Kashmiri Walnut Halves (500g)", netG: 500, grossG: 560, pricePaise: 89900, stock: 14, status: "published" as "published" | "archived" },
-  ]);
+/* ============================================================================
+ * 1. Catalogue & Inventory Workspace (Live CRUD, Category Creation & CSV Import)
+ * ============================================================================ */
+interface AdminCatalogueProduct {
+  id: string;
+  slug: string;
+  name: string;
+  status: "draft" | "published" | "archived";
+  variants: Array<{
+    id: string;
+    sku: string;
+    label: string;
+    net_weight_g: number;
+    gross_weight_g: number;
+    price_paise: number;
+    available_qty?: number;
+  }>;
+}
 
-  const toggleArchive = (sku: string) => {
-    setSkus((prev) =>
-      prev.map((item) =>
-        item.sku === sku
-          ? { ...item, status: item.status === "published" ? "archived" : "published" }
-          : item,
-      ),
-    );
-  };
+export function CatalogueWorkspace({ session }: { session: AdminStaffSession }) {
+  const [products, setProducts] = useState<AdminCatalogueProduct[]>([]);
+  const [categories, setCategories] = useState<Array<{ id: string; slug: string; name: string }>>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Create Category & SKU state (Sec 05 Acceptance Gate)
+  const [catName, setCatName] = useState("");
+  const [prodName, setProdName] = useState("");
+  const [prodSku, setProdSku] = useState("");
+  const [prodAliases, setProdAliases] = useState("pista, पिस्ता");
+  const [prodNetG, setProdNetG] = useState(250);
+  const [prodGrossG, setProdGrossG] = useState(295);
+  const [prodPriceRs, setProdPriceRs] = useState(465);
 
   const [csvText, setCsvText] = useState(
-    "sku,name,net_g,gross_g,price_paise\nDFF-PISTA-250G,Roasted Pistachios,250,295,44900",
+    "sku,name,category_id,net_weight_g,gross_weight_g,mrp_paise,price_paise,hsn_code,gst_rate_bps\nDFF-ANJEER-250G,Afghan Jumbo Anjeer Figs,cat_dates,250,295,58000,49900,08042020,500",
   );
   const [csvReport, setCsvReport] = useState<string | null>(null);
 
-  const runDryRun = () => {
-    const lines = csvText
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length < 2) {
-      setCsvReport("Dry-run failed: CSV requires a header and at least one data row.");
-      return;
+  const loadCatalogue = useCallback(async () => {
+    const res = await adminFetch<{
+      categories: Array<{ id: string; slug: string; name: string }>;
+      products: AdminCatalogueProduct[];
+    }>("/v1/admin/catalogue", session);
+    if (res.ok) {
+      setCategories(res.data.categories);
+      setProducts(res.data.products);
+    } else if (res.status === 403) {
+      setNotice(`RBAC Denied (403): ${res.message}`);
     }
-    const errors: string[] = [];
-    let valid = 0;
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i]!.split(",").map((c) => c.trim());
-      const [sku, , netStr, grossStr, priceStr] = cols;
-      const net = Number(netStr);
-      const gross = Number(grossStr);
-      const price = Number(priceStr);
-      if (!sku) errors.push(`Row ${i + 1}: missing SKU`);
-      else if (gross < net || net <= 0) errors.push(`Row ${i + 1} (${sku}): gross weight must be >= net weight`);
-      else if (!Number.isInteger(price) || price < 0) errors.push(`Row ${i + 1} (${sku}): price must be integer paise`);
-      else valid += 1;
+  }, [session]);
+
+  useEffect(() => {
+    void loadCatalogue();
+  }, [loadCatalogue]);
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catName.trim()) return;
+    const slug = catName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const res = await adminFetch("/v1/admin/categories", session, {
+      method: "POST",
+      body: JSON.stringify({ slug, name: catName.trim() }),
+    });
+    if (res.ok) {
+      setCatName("");
+      setNotice(`Created category "${catName}".`);
+      void loadCatalogue();
+    } else {
+      setNotice(`Rejected (${res.status}): ${res.message}`);
     }
-    setCsvReport(
-      errors.length === 0
-        ? `Dry-run passed: ${valid} valid SKU row(s) ready for draft import.`
-        : `Dry-run found ${errors.length} error(s): ${errors.join("; ")}`,
-    );
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prodName.trim()) return;
+    const slug = prodName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const res = await adminFetch("/v1/admin/products", session, {
+      method: "POST",
+      body: JSON.stringify({
+        slug,
+        name: prodName.trim(),
+        category_id: categories[0]?.id ?? "cat_almonds",
+        sku: prodSku.trim() || `DFF-${slug.slice(0, 6).toUpperCase()}-${prodNetG}G`,
+        aliases: prodAliases,
+        net_weight_g: prodNetG,
+        gross_weight_g: prodGrossG,
+        mrp_paise: Math.round(prodPriceRs * 115),
+        price_paise: Math.round(prodPriceRs * 100),
+        initial_stock: 25,
+      }),
+    });
+    if (res.ok) {
+      setProdName("");
+      setProdSku("");
+      setNotice("Published new SKU live — immediately searchable on Storefront!");
+      void loadCatalogue();
+    } else {
+      setNotice(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const handleArchive = async (productId: string) => {
+    const res = await adminFetch(`/v1/admin/products/${encodeURIComponent(productId)}/archive`, session, {
+      method: "POST",
+    });
+    if (res.ok) {
+      setNotice(`Archived product ${productId} safely without deleting historical references.`);
+      void loadCatalogue();
+    } else {
+      setNotice(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const runCsv = async (dryRun: boolean) => {
+    const res = await adminFetch<{
+      dry_run: boolean;
+      valid_rows: number;
+      imported_rows: number;
+      errors: Array<{ row_number: number; message: string }>;
+    }>("/v1/admin/catalogue/csv-import", session, {
+      method: "POST",
+      body: JSON.stringify({ csv_text: csvText, dry_run: dryRun }),
+    });
+    if (res.ok) {
+      const s = res.data;
+      setCsvReport(
+        s.errors.length === 0
+          ? dryRun
+            ? `Dry-run passed: ${s.valid_rows} valid row(s) ready to commit.`
+            : `Committed ${s.imported_rows} SKU row(s) into live catalogue!`
+          : `Found ${s.errors.length} error(s): ${s.errors.map((e) => `Row ${e.row_number}: ${e.message}`).join("; ")}`,
+      );
+      if (!dryRun) void loadCatalogue();
+    } else {
+      setCsvReport(`Rejected (${res.status}): ${res.message}`);
+    }
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-        <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>Catalogue &amp; Inventory (Archive-Safe)</h2>
-        <p style={{ margin: "0 0 16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+        <h2 style={{ margin: "0 0 6px", fontSize: "1.125rem" }}>Catalogue &amp; ATP Inventory (Archive-Safe)</h2>
+        <p style={{ margin: "0 0 12px", fontSize: "0.875rem", color: dffColors.mutedText }}>
           Net weight and gross shipping weight remain distinct. Referenced SKUs are archived rather than deleted (V1.3 Sec 05).
         </p>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
-          <thead>
-            <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
-              <th style={{ padding: "8px" }}>SKU</th>
-              <th style={{ padding: "8px" }}>Product</th>
-              <th style={{ padding: "8px" }}>Net / Gross</th>
-              <th style={{ padding: "8px" }}>Price (Paise-Backed)</th>
-              <th style={{ padding: "8px" }}>ATP Stock</th>
-              <th style={{ padding: "8px" }}>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {skus.map((s) => (
-              <tr key={s.sku} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
-                <td style={{ padding: "10px 8px" }}><code>{s.sku}</code></td>
-                <td style={{ padding: "10px 8px", fontWeight: 600 }}>{s.name}</td>
-                <td style={{ padding: "10px 8px" }}>{s.netG}g / {s.grossG}g</td>
-                <td style={{ padding: "10px 8px" }}>{formatPaiseToInr(s.pricePaise)}</td>
-                <td style={{ padding: "10px 8px" }}>{s.stock}</td>
-                <td style={{ padding: "10px 8px" }}>
-                  <button
-                    type="button"
-                    onClick={() => toggleArchive(s.sku)}
-                    style={{
-                      minHeight: "32px",
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      border: "none",
-                      backgroundColor: s.status === "published" ? dffColors.sage : dffColors.mutedText,
-                      color: dffColors.white,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {s.status}
-                  </button>
-                </td>
+        {notice && <div style={{ marginBottom: "12px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{notice}</div>}
+
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
+            <thead>
+              <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
+                <th style={{ padding: "8px" }}>SKU</th>
+                <th style={{ padding: "8px" }}>Product &amp; Pack</th>
+                <th style={{ padding: "8px" }}>Net / Gross</th>
+                <th style={{ padding: "8px" }}>Price</th>
+                <th style={{ padding: "8px" }}>ATP Stock</th>
+                <th style={{ padding: "8px" }}>Status</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {products.flatMap((p) =>
+                p.variants.map((v) => (
+                  <tr key={v.id} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                    <td style={{ padding: "8px" }}><code>{v.sku}</code></td>
+                    <td style={{ padding: "8px", fontWeight: 600 }}>{p.name} ({v.label})</td>
+                    <td style={{ padding: "8px" }}>{v.net_weight_g}g / {v.gross_weight_g}g</td>
+                    <td style={{ padding: "8px" }}>{formatPaiseToInr(v.price_paise)}</td>
+                    <td style={{ padding: "8px" }}>{v.available_qty ?? 0}</td>
+                    <td style={{ padding: "8px" }}>
+                      {p.status === "published" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleArchive(p.id)}
+                          style={{ minHeight: "28px", padding: "2px 8px", borderRadius: "4px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+                        >
+                          Published (Archive)
+                        </button>
+                      ) : (
+                        <span style={{ color: dffColors.mutedText }}>{p.status}</span>
+                      )}
+                    </td>
+                  </tr>
+                )),
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
 
-      {/* Bulk CSV Dry-Run Validator */}
+      {/* Create New Category & Publish New SKU (Sec 05 Acceptance Gate) */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
+        <form onSubmit={handleCreateCategory} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "10px" }}>
+          <strong style={{ fontSize: "0.9375rem", display: "flex", alignItems: "center", gap: "6px" }}>
+            <PlusCircle size={16} /> Create Category ({categories.length} active)
+          </strong>
+          <input required value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="Category Name (e.g. Pistachios)" style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+          <button type="submit" style={{ minHeight: "38px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Save Category
+          </button>
+        </form>
+
+        <form onSubmit={handleCreateProduct} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "grid", gap: "8px" }}>
+          <strong style={{ fontSize: "0.9375rem" }}>Publish New SKU &amp; Hindi/Hinglish Aliases</strong>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: "8px" }}>
+            <input required value={prodName} onChange={(e) => setProdName(e.target.value)} placeholder="Product Name (e.g. Roasted Pistachios)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            <input value={prodSku} onChange={(e) => setProdSku(e.target.value)} placeholder="SKU (optional)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 80px 80px 90px", gap: "6px" }}>
+            <input value={prodAliases} onChange={(e) => setProdAliases(e.target.value)} placeholder="Aliases (pista, पिस्ता)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            <input type="number" value={prodNetG} onChange={(e) => setProdNetG(Number(e.target.value) || 250)} title="Net g" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            <input type="number" value={prodGrossG} onChange={(e) => setProdGrossG(Number(e.target.value) || 295)} title="Gross g" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            <input type="number" value={prodPriceRs} onChange={(e) => setProdPriceRs(Number(e.target.value) || 450)} title="Price ₹" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+          </div>
+          <button type="submit" style={{ minHeight: "38px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Publish SKU Live
+          </button>
+        </form>
+      </div>
+
+      {/* Bulk CSV Dry-Run & Commit Import */}
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-        <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Bulk CSV Import Dry-Run Validator</h3>
+        <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Bulk CSV Dry-Run &amp; Commit Importer</h3>
         <textarea
           rows={3}
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
           style={{ width: "100%", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontFamily: "monospace", fontSize: "0.8125rem", marginBottom: "10px" }}
         />
-        <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            onClick={runDryRun}
-            style={{ minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
-          >
-            Run Dry-Run Validation
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <button type="button" onClick={() => void runCsv(true)} style={{ minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
+            1. Run Dry-Run Validation
+          </button>
+          <button type="button" onClick={() => void runCsv(false)} style={{ minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            2. Commit Validated CSV
           </button>
           {csvReport && <span style={{ fontSize: "0.8125rem", color: dffColors.deepNavy }}>{csvReport}</span>}
         </div>
@@ -128,168 +260,540 @@ export function CatalogueWorkspace() {
   );
 }
 
-export function WebsiteStudioWorkspace() {
-  const [versions, setVersions] = useState([
-    { version: 1, title: "Harvest 2026 — Fresh Graded Dry Fruits", status: "published" },
-  ]);
-  const [publishedVersion, setPublishedVersion] = useState(1);
-  const [draftTitle, setDraftTitle] = useState("Festive Gifting — Heritage Hampers");
-  const [error, setError] = useState<string | null>(null);
+/* ============================================================================
+ * 2. Website Studio CMS, Viewport Preview, Rollback & SEO Redirects (T11)
+ * ============================================================================ */
+interface CmsVersionDto {
+  version_id: string;
+  version_number: number;
+  status: string;
+  blocks: Array<{ id: string; type: string; props: Record<string, unknown> }>;
+}
 
-  const saveAndPublish = () => {
-    if (/<\s*script\b|javascript:/i.test(draftTitle)) {
-      setError("Rejected: raw scripts or javascript: URLs are forbidden in Website Studio (T11).");
-      return;
+export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession }) {
+  const [versions, setVersions] = useState<CmsVersionDto[]>([]);
+  const [publishedId, setPublishedId] = useState<string | null>(null);
+  const [draftHeadline, setDraftHeadline] = useState(
+    "Festive Heritage Harvest — Graded Dry Fruits & Custom 4-Jar Hampers",
+  );
+  const [draftSub, setDraftSub] = useState(
+    "Zero PIN gate on browsing. Transparent per-100g pricing and automatic checkout serviceability.",
+  );
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [fromPath, setFromPath] = useState("/diwali-gifts");
+  const [toPath, setToPath] = useState("/gifting");
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const loadCms = useCallback(async () => {
+    const res = await adminFetch<{ published_version_id: string | null; versions: CmsVersionDto[] }>(
+      "/v1/admin/cms/home",
+      session,
+    );
+    if (res.ok) {
+      setPublishedId(res.data.published_version_id);
+      setVersions(res.data.versions);
     }
-    setError(null);
-    const nextVersion = versions.length + 1;
-    setVersions((prev) => [...prev, { version: nextVersion, title: draftTitle, status: "published" }]);
-    setPublishedVersion(nextVersion);
+  }, [session]);
+
+  useEffect(() => {
+    void loadCms();
+  }, [loadCms]);
+
+  const handleCreateDraft = async () => {
+    const res = await adminFetch<{ version: CmsVersionDto }>("/v1/admin/cms/home/draft", session, {
+      method: "POST",
+      body: JSON.stringify({
+        blocks: [
+          {
+            id: "blk_hero_live",
+            type: "hero",
+            props: {
+              eyebrow: "Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd.",
+              headline: draftHeadline,
+              subheadline: draftSub,
+            },
+          },
+        ],
+      }),
+    });
+    if (res.ok) {
+      setMsg(`Saved draft v${res.data.version.version_number}. Ready for maker-checker publish.`);
+      void loadCms();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const handlePublish = async (versionId: string) => {
+    const res = await adminFetch("/v1/admin/cms/home/publish", session, {
+      method: "POST",
+      body: JSON.stringify({ version_id: versionId }),
+    });
+    if (res.ok) {
+      setMsg("Published atomic homepage pointer — live on Storefront `/`!");
+      void loadCms();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const handleRollback = async (versionId: string) => {
+    const res = await adminFetch("/v1/admin/cms/home/rollback", session, {
+      method: "POST",
+      body: JSON.stringify({ version_id: versionId, reason: "Operator rollback in Website Studio" }),
+    });
+    if (res.ok) {
+      setMsg("Rolled back live homepage pointer atomically.");
+      void loadCms();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const handleSaveRedirect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await adminFetch("/v1/admin/redirects", session, {
+      method: "POST",
+      body: JSON.stringify({ from_path: fromPath, to_path: toPath, status_code: 301 }),
+    });
+    if (res.ok) {
+      setMsg(`Saved 301 redirect ${fromPath} -> ${toPath} (cycle-checked).`);
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
   };
 
   return (
-    <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-        <LayoutTemplate size={18} color={dffColors.brandNavy} />
-        <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Website Studio — Atomic Publish &amp; Rollback (T11)</h2>
-      </div>
-      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-        <input
-          value={draftTitle}
-          onChange={(e) => setDraftTitle(e.target.value)}
-          style={{ flex: 1, minWidth: "260px", minHeight: "40px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
-        />
-        <button
-          type="button"
-          onClick={saveAndPublish}
-          style={{ minHeight: "40px", padding: "0 16px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
-        >
-          Approve &amp; Publish New Version
-        </button>
-      </div>
-      {error && <div style={{ color: "#B91C1C", fontSize: "0.875rem" }}>{error}</div>}
-      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        {versions.map((v) => (
-          <div key={v.version} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "6px", backgroundColor: v.version === publishedVersion ? "#EEF5EF" : dffColors.ivory, border: `1px solid ${dffColors.border}` }}>
-            <div>
-              <strong>v{v.version}</strong> — {v.title}
-              {v.version === publishedVersion && (
-                <span style={{ marginLeft: "8px", fontSize: "0.75rem", color: dffColors.sage, fontWeight: 700 }}>LIVE POINTER</span>
-              )}
-            </div>
-            {v.version !== publishedVersion && (
-              <button
-                type="button"
-                onClick={() => setPublishedVersion(v.version)}
-                style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "34px", padding: "4px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, cursor: "pointer" }}
-              >
-                <RotateCcw size={14} /> Rollback to v{v.version}
-              </button>
-            )}
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px", display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <LayoutTemplate size={18} color={dffColors.brandNavy} />
+            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Website Studio — Draft, Preview, Publish &amp; Rollback (T11)</h2>
           </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function FinanceWorkspace() {
-  const [creditIssuedPaise, setCreditIssuedPaise] = useState(0);
-  const invoiceTotalPaise = 162500;
-
-  return (
-    <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-        <FileText size={18} color={dffColors.brandNavy} />
-        <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Payments, Immutable GST Invoices &amp; Credit Notes (T13)</h2>
-      </div>
-      <p style={{ margin: "0 0 14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-        Issued GST invoices are immutable; adjustments occur strictly through bounded credit notes.
-      </p>
-      <div style={{ padding: "14px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-        <div>
-          <strong>DFF/FY26-27/INV/00001</strong> (Immutable Snapshot • Intra-State RJ CGST/SGST)
-          <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-            Invoiced: {formatPaiseToInr(invoiceTotalPaise)} • Credit Notes: {formatPaiseToInr(creditIssuedPaise)} • Net Receivable: {formatPaiseToInr(invoiceTotalPaise - creditIssuedPaise)}
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button type="button" onClick={() => setViewport("desktop")} style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "32px", padding: "2px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: viewport === "desktop" ? dffColors.champagne : dffColors.white, cursor: "pointer" }}>
+              <Monitor size={14} /> Desktop
+            </button>
+            <button type="button" onClick={() => setViewport("mobile")} style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "32px", padding: "2px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: viewport === "mobile" ? dffColors.champagne : dffColors.white, cursor: "pointer" }}>
+              <Smartphone size={14} /> Mobile
+            </button>
           </div>
         </div>
-        <button
-          type="button"
-          disabled={creditIssuedPaise + 25000 > invoiceTotalPaise}
-          onClick={() => setCreditIssuedPaise((prev) => prev + 25000)}
-          style={{ minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
-        >
-          Issue ₹250 Credit Note
-        </button>
-      </div>
-    </div>
-  );
-}
 
-export function CustomersSupportWorkspace() {
-  const [tickets, setTickets] = useState([
-    { id: "TKT-301", order: "ORD-2026-412", customer: "Aarav S. (98******45)", issue: "Delay on Jaipur -> Jodhpur parcel", status: "open" as "open" | "resolved" },
-  ]);
+        <input value={draftHeadline} onChange={(e) => setDraftHeadline(e.target.value)} placeholder="Hero Headline" style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+        <input value={draftSub} onChange={(e) => setDraftSub(e.target.value)} placeholder="Hero Subheadline" style={{ minHeight: "38px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
 
-  return (
-    <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-        <Ticket size={18} color={dffColors.brandNavy} />
-        <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Customers &amp; Masked Support Tickets</h2>
-      </div>
-      <p style={{ margin: "0 0 14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-        Support staff see masked customer PII and order-linked SLA tickets (V1.3 Sec 11 &amp; 19).
-      </p>
-      {tickets.map((t) => (
-        <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}` }}>
-          <div>
-            <strong>{t.id}</strong> ({t.order}) — {t.customer}
-            <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>{t.issue}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTickets((prev) => prev.map((x) => (x.id === t.id ? { ...x, status: x.status === "open" ? "resolved" : "open" } : x)))}
-            style={{ minHeight: "34px", padding: "4px 12px", borderRadius: "6px", border: "none", backgroundColor: t.status === "resolved" ? dffColors.sage : dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
-          >
-            {t.status === "resolved" ? "Resolved" : "Mark Resolved"}
+        {/* Responsive Viewport Preview */}
+        <div style={{ maxWidth: viewport === "mobile" ? "360px" : "100%", backgroundColor: dffColors.brandNavy, color: dffColors.white, padding: "18px", borderRadius: "8px" }}>
+          <div style={{ color: dffColors.brandGold, fontSize: "0.75rem", fontWeight: 700 }}>PREVIEW ({viewport.toUpperCase()})</div>
+          <div style={{ fontWeight: 700, fontSize: "1.125rem", margin: "6px 0" }}>{draftHeadline}</div>
+          <div style={{ color: dffColors.champagne, fontSize: "0.8125rem" }}>{draftSub}</div>
+        </div>
+
+        <div>
+          <button type="button" onClick={() => void handleCreateDraft()} style={{ minHeight: "38px", padding: "0 16px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Save New Draft Version (cms.draft)
           </button>
         </div>
-      ))}
+        {msg && <div style={{ fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{msg}</div>}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {versions.map((v) => {
+            const isLive = v.version_id === publishedId;
+            const hero = v.blocks.find((b) => b.type === "hero");
+            return (
+              <div key={v.version_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", padding: "10px 12px", borderRadius: "6px", backgroundColor: isLive ? "#EEF5EF" : dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }}>
+                <div>
+                  <strong>v{v.version_number}</strong> ({v.status}) — {String(hero?.props.headline ?? "Homepage blocks")}
+                  {isLive && <span style={{ marginLeft: "8px", color: dffColors.sage, fontWeight: 700 }}>LIVE POINTER</span>}
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  {!isLive && v.status === "draft" && (
+                    <button type="button" onClick={() => void handlePublish(v.version_id)} style={{ minHeight: "30px", padding: "2px 10px", borderRadius: "4px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+                      Approve &amp; Publish
+                    </button>
+                  )}
+                  {!isLive && v.status === "published" && (
+                    <button type="button" onClick={() => void handleRollback(v.version_id)} style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "30px", padding: "2px 10px", borderRadius: "4px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, cursor: "pointer" }}>
+                      <RotateCcw size={12} /> Rollback to v{v.version_number}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* SEO Canonical Redirect Registry */}
+      <form onSubmit={handleSaveRedirect} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+        <strong style={{ fontSize: "0.875rem" }}>SEO 301 Redirect Rule:</strong>
+        <input value={fromPath} onChange={(e) => setFromPath(e.target.value)} placeholder="/old-slug" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+        <span>→</span>
+        <input value={toPath} onChange={(e) => setToPath(e.target.value)} placeholder="/collections/almonds" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+        <button type="submit" style={{ minHeight: "36px", padding: "0 14px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+          Add Redirect
+        </button>
+      </form>
     </div>
   );
 }
 
-export function IntegrationSettingsWorkspace() {
-  const providers = [
-    { name: "Razorpay", mode: "Sandbox / Test", maskedKey: "rzp_test_••••••••••••", status: "Healthy" },
-    { name: "Shiprocket", mode: "Sandbox / Local Policy Enforced", maskedKey: "sr_tok_••••••••••••", status: "Healthy" },
-    { name: "MSG91 (OTP)", mode: "DLT Template Ready", maskedKey: "msg91_••••••••••••", status: "Healthy" },
-    { name: "AiSensy (WhatsApp)", mode: "Approved Templates Only", maskedKey: "ais_••••••••••••", status: "Healthy" },
-    { name: "Logic ERP / Invexa", mode: "Staleness Guard (30m)", maskedKey: "Awaiting ERP sandbox credentials", status: "Standby" },
-  ];
+/* ============================================================================
+ * 3. Payments, GST Invoices, Credit Notes, Quotations, Challans & Settlements
+ * ============================================================================ */
+interface FinancePayload {
+  invoices: Array<{
+    id: string;
+    invoice_number: string;
+    order_id: string;
+    net_receivable_paise: number;
+    snapshot: { grand_total_paise: number; supply_type: string };
+  }>;
+  credit_notes: Array<{ id: string; credit_note_number: string; refund_amount_paise: number; reason: string }>;
+  quotations: Array<{ id: string; quote_number: string; customer_or_company: string; total_paise: number; status: string }>;
+  challans: Array<{ id: string; challan_number: string; movement_type: string; destination_summary: string }>;
+  settlements: Array<{ id: string; settlement_ref: string; provider: string; order_id: string; status: string; settled_amount_paise: number }>;
+}
+
+export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
+  const [fin, setFin] = useState<FinancePayload | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [quoteCompany, setQuoteCompany] = useState("Jaipur Heritage Hotels Pvt. Ltd.");
+  const [quoteBoxes, setQuoteBoxes] = useState(30);
+
+  const loadFinance = useCallback(async () => {
+    const res = await adminFetch<FinancePayload>("/v1/admin/finance", session);
+    if (res.ok) setFin(res.data);
+    else if (res.status === 403) setMsg(`RBAC Denied (403): ${res.message}`);
+  }, [session]);
+
+  useEffect(() => {
+    void loadFinance();
+  }, [loadFinance]);
+
+  const issueCredit = async (invoiceId: string) => {
+    const res = await adminFetch("/v1/admin/finance/credit-notes", session, {
+      method: "POST",
+      body: JSON.stringify({
+        invoice_id: invoiceId,
+        refund_amount_paise: 25000,
+        reason: "Partial pack adjustment approved",
+      }),
+    });
+    if (res.ok) {
+      setMsg("Issued ₹250 GST Credit Note against immutable invoice.");
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const createQuotation = async () => {
+    const res = await adminFetch("/v1/admin/finance/quotations", session, {
+      method: "POST",
+      body: JSON.stringify({ customer_or_company: quoteCompany, quantity: quoteBoxes }),
+    });
+    if (res.ok) {
+      setMsg("Created formal corporate GST Quotation.");
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const createChallan = async () => {
+    const res = await adminFetch("/v1/admin/finance/challans", session, {
+      method: "POST",
+      body: JSON.stringify({ movement_type: "branch_transfer", destination_summary: "JDH_S1 — Jodhpur Store 1" }),
+    });
+    if (res.ok) {
+      setMsg("Issued non-invoice Delivery Challan for HO -> Store stock transfer.");
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const reconcileSettlement = async () => {
+    const res = await adminFetch("/v1/admin/finance/settlements", session, {
+      method: "POST",
+      body: JSON.stringify({
+        provider: "razorpay",
+        order_id: fin?.invoices[0]?.order_id ?? "DFF-2026-00412",
+        expected_amount_paise: 162500,
+        gateway_fee_paise: 3250,
+        settled_amount_paise: 159250,
+      }),
+    });
+    if (res.ok) {
+      setMsg("Reconciled bank UTR settlement record.");
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
 
   return (
-    <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-        <KeyRound size={18} color={dffColors.brandNavy} />
-        <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Restricted Technical Settings (MFA Required)</h2>
-      </div>
-      <p style={{ margin: "0 0 14px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-        Accessible only to <code>technical_maintainer</code> with verified MFA; credentials are always masked and never exposed to storefront clients.
-      </p>
-      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-        {providers.map((p) => (
-          <div key={p.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.875rem" }}>
-            <div>
-              <strong>{p.name}</strong> • <span style={{ color: dffColors.mutedText }}>{p.mode}</span>
-              <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}><code>{p.maskedKey}</code></div>
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+          <FileText size={18} color={dffColors.brandNavy} />
+          <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Immutable GST Invoices &amp; Bounded Credit Notes (T13)</h2>
+        </div>
+        {msg && <div style={{ marginBottom: "10px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{msg}</div>}
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {(fin?.invoices ?? []).map((inv) => (
+            <div key={inv.id} style={{ padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", fontSize: "0.8125rem" }}>
+              <div>
+                <strong>{inv.invoice_number}</strong> (Order {inv.order_id} • {inv.snapshot.supply_type})
+                <div style={{ color: dffColors.mutedText }}>
+                  Invoiced: {formatPaiseToInr(inv.snapshot.grand_total_paise)} • Net Receivable: {formatPaiseToInr(inv.net_receivable_paise)}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={inv.net_receivable_paise < 25000}
+                onClick={() => void issueCredit(inv.id)}
+                style={{ minHeight: "34px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+              >
+                Issue ₹250 Credit Note (Owner Approval)
+              </button>
             </div>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: dffColors.sage, fontWeight: 600 }}>
-              {p.status === "Healthy" ? <CheckCircle2 size={15} /> : <Shield size={15} />}
-              {p.status}
-            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Quotations, Delivery Challans & Gateway Settlements (V1.3 Sec 08) */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
+        <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "8px" }}>
+          <strong>Corporate Quotations ({fin?.quotations.length ?? 0})</strong>
+          <input value={quoteCompany} onChange={(e) => setQuoteCompany(e.target.value)} style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          <input type="number" value={quoteBoxes} onChange={(e) => setQuoteBoxes(Number(e.target.value) || 10)} style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          <button type="button" onClick={() => void createQuotation()} style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Generate GST Quotation
+          </button>
+          {(fin?.quotations ?? []).map((q) => (
+            <div key={q.id} style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+              <code>{q.quote_number}</code> — {q.customer_or_company} ({formatPaiseToInr(q.total_paise)})
+            </div>
+          ))}
+        </div>
+
+        <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "8px" }}>
+          <strong>Delivery Challans &amp; Settlements</strong>
+          <button type="button" onClick={() => void createChallan()} style={{ minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
+            Issue Branch Transfer Challan
+          </button>
+          <button type="button" onClick={() => void reconcileSettlement()} style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
+            Reconcile Gateway Settlement UTR
+          </button>
+          {(fin?.challans ?? []).map((c) => (
+            <div key={c.id} style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+              <code>{c.challan_number}</code> — {c.destination_summary}
+            </div>
+          ))}
+          {(fin?.settlements ?? []).map((s) => (
+            <div key={s.id} style={{ fontSize: "0.75rem", color: dffColors.sage, fontWeight: 600 }}>
+              <code>{s.settlement_ref}</code> ({s.provider}) — {s.status} ({formatPaiseToInr(s.settled_amount_paise)})
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 4. Customers, Masked Support Tickets & Corporate Gifting Leads
+ * ============================================================================ */
+export function CustomersSupportWorkspace({ session }: { session: AdminStaffSession }) {
+  const [tickets, setTickets] = useState<
+    Array<{ ticket_id: string; order_id: string; customer_id: string; subject: string; status: string }>
+  >([]);
+  const [leads, setLeads] = useState<
+    Array<{ lead_id: string; company_name: string; contact_email: string; estimated_boxes: number; status: string }>
+  >([]);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const loadSupport = useCallback(async () => {
+    const res = await adminFetch<{
+      tickets: typeof tickets;
+      corporate_leads: typeof leads;
+    }>("/v1/admin/tickets", session);
+    if (res.ok) {
+      setTickets(res.data.tickets);
+      setLeads(res.data.corporate_leads);
+      setErrMsg(null);
+    } else if (res.status === 403) {
+      setErrMsg(`RBAC Denied (403): ${res.message}`);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadSupport();
+  }, [loadSupport]);
+
+  const toggleTicket = async (id: string, current: string) => {
+    const next = current === "resolved" ? "open" : "resolved";
+    const res = await adminFetch(`/v1/admin/tickets/${encodeURIComponent(id)}`, session, {
+      method: "PATCH",
+      body: JSON.stringify({ status: next, resolution_note: "Updated by DFF Support Desk" }),
+    });
+    if (res.ok) void loadSupport();
+    else setErrMsg(res.message);
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+          <Ticket size={18} color={dffColors.brandNavy} />
+          <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Order-Linked Support Tickets ({tickets.length})</h2>
+        </div>
+        {errMsg && <div style={{ marginBottom: "10px", color: "#B91C1C", fontSize: "0.8125rem" }}>{errMsg}</div>}
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          {tickets.map((t) => (
+            <div key={t.ticket_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.875rem" }}>
+              <div>
+                <strong>{t.ticket_id}</strong> (Order {t.order_id} • {t.customer_id})
+                <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>{t.subject}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleTicket(t.ticket_id, t.status)}
+                style={{ minHeight: "34px", padding: "4px 12px", borderRadius: "6px", border: "none", backgroundColor: t.status === "resolved" ? dffColors.sage : dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+              >
+                {t.status === "resolved" ? "Resolved" : "Mark Resolved"}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Corporate Gifting Enquiries ({leads.length})</h3>
+        {leads.length === 0 ? (
+          <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+            Enquiries submitted on Storefront <code>/gifting</code> appear here automatically.
+          </p>
+        ) : (
+          leads.map((l) => (
+            <div key={l.lead_id} style={{ padding: "10px", borderRadius: "6px", backgroundColor: dffColors.ivory, marginBottom: "6px", fontSize: "0.8125rem" }}>
+              <strong>{l.lead_id}</strong> — {l.company_name} ({l.contact_email}) • {l.estimated_boxes} boxes ({l.status})
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 5. Integration Hub, Outbox DLQ Replay & Append-Only Redacted Audit Trail
+ * ============================================================================ */
+export function IntegrationSettingsWorkspace({ session }: { session: AdminStaffSession }) {
+  const [providers, setProviders] = useState<
+    Array<{ provider: string; mode: string; healthy: boolean; masked_credential: string }>
+  >([]);
+  const [auditEvents, setAuditEvents] = useState<
+    Array<{ id: string; actor_id: string; action: string; resource_type: string; resource_id: string; created_at: string }>
+  >([]);
+  const [accessMsg, setAccessMsg] = useState<string | null>(null);
+
+  const loadSettings = useCallback(async () => {
+    const healthRes = await adminFetch<{ providers: typeof providers }>(
+      "/v1/admin/integrations/health",
+      session,
+    );
+    if (healthRes.ok) {
+      setProviders(healthRes.data.providers);
+      setAccessMsg(null);
+    } else if (healthRes.status === 403) {
+      setProviders([]);
+      setAccessMsg(
+        `Restricted Technical Settings require 'technical_maintainer' role with MFA Verified (currently '${session.role}', MFA=${String(session.mfaVerified)}). Switch Role in top header to test!`,
+      );
+    }
+
+    const auditRes = await adminFetch<{ events: typeof auditEvents }>(
+      "/v1/admin/audit-events",
+      session,
+    );
+    if (auditRes.ok) {
+      setAuditEvents(auditRes.data.events);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <KeyRound size={18} color={dffColors.brandNavy} />
+            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Restricted Technical Settings (MFA Required)</h2>
           </div>
-        ))}
+          <button type="button" onClick={() => void loadSettings()} style={{ display: "inline-flex", alignItems: "center", gap: "4px", minHeight: "32px", padding: "2px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontSize: "0.75rem", cursor: "pointer" }}>
+            <RefreshCw size={12} /> Refresh
+          </button>
+        </div>
+
+        {accessMsg ? (
+          <div style={{ padding: "12px", borderRadius: "6px", backgroundColor: "#FFFBEB", border: "1px solid #D97706", color: "#92400E", fontSize: "0.8125rem" }}>
+            {accessMsg}
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            {providers.map((p) => (
+              <div key={p.provider} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.875rem" }}>
+                <div>
+                  <strong style={{ textTransform: "uppercase" }}>{p.provider}</strong> •{" "}
+                  <span style={{ color: dffColors.mutedText }}>{p.mode}</span>
+                  <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                    <code>{p.masked_credential}</code>
+                  </div>
+                </div>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: dffColors.sage, fontWeight: 600 }}>
+                  {p.healthy ? <CheckCircle2 size={15} /> : <Shield size={15} />}
+                  {p.healthy ? "Healthy" : "Standby"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Live Append-Only Audit Timeline (V1.3 Sec 19) */}
+      <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "10px" }}>
+          <History size={18} color={dffColors.brandNavy} />
+          <h3 style={{ margin: 0, fontSize: "1rem" }}>
+            Append-Only Redacted Audit Trail ({auditEvents.length} recorded events)
+          </h3>
+        </div>
+        {auditEvents.length === 0 ? (
+          <p style={{ margin: 0, fontSize: "0.8125rem", color: dffColors.mutedText }}>
+            Perform any admin mutation (toggle courier, publish SKU, issue credit note, publish CMS)
+            to inspect live redacted audit records here.
+          </p>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "280px", overflowY: "auto" }}>
+            {auditEvents.map((ev) => (
+              <div key={ev.id} style={{ padding: "8px 10px", borderRadius: "6px", backgroundColor: dffColors.ivory, fontSize: "0.75rem", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                <span>
+                  <strong>{ev.action}</strong> on <code>{ev.resource_type}:{ev.resource_id}</code> by{" "}
+                  <code>{ev.actor_id}</code>
+                </span>
+                <span style={{ color: dffColors.mutedText }}>{formatUtcToIst(ev.created_at)}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

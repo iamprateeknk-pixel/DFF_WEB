@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ShieldAlert, ShieldCheck, Truck } from "lucide-react";
+import { hasPermission } from "@dff/auth";
 import type { CourierPolicyRule } from "@dff/contracts";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
+import { adminFetch, toStaffPrincipal, type AdminStaffSession } from "../lib/admin-api";
 
 const INITIAL_POLICIES: CourierPolicyRule[] = [
   {
@@ -46,36 +48,74 @@ const INITIAL_POLICIES: CourierPolicyRule[] = [
   },
 ];
 
-const SIMULATED_PROVIDER_QUOTES = [
-  { provider_service_id: "sr_bluedart_air", freight_paise: 9500, eta_days: 2, cod_supported: true },
-  { provider_service_id: "sr_delhivery_surface", freight_paise: 6500, eta_days: 4, cod_supported: true },
-  { provider_service_id: "sr_xpressbees", freight_paise: 5500, eta_days: 5, cod_supported: false },
-];
+export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession }) {
+  const principal = toStaffPrincipal(session);
+  const canManage = hasPermission(principal, "shipping.manage");
 
-export function CourierPolicyWorkspace() {
   const [policies, setPolicies] = useState<CourierPolicyRule[]>(INITIAL_POLICIES);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [simPin, setSimPin] = useState("302001");
   const [simWeightG, setSimWeightG] = useState(1000);
   const [simMode, setSimMode] = useState<"prepaid" | "cod">("prepaid");
 
-  const toggleEnabled = (id: string) => {
-    setPolicies((prev) =>
-      prev.map((p) =>
-        p.provider_service_id === id
-          ? { ...p, enabled: !p.enabled, version: p.version + 1 }
-          : p,
-      ),
+  const loadPolicies = useCallback(async () => {
+    const res = await adminFetch<{ policies: CourierPolicyRule[] }>(
+      "/v1/admin/courier-policies",
+      session,
     );
-  };
+    if (res.ok) {
+      if (Array.isArray(res.data.policies)) {
+        setPolicies(res.data.policies);
+      }
+      setStatusBanner(null);
+    } else if (res.status === 403) {
+      setStatusBanner(`RBAC Denied (403): ${res.message}`);
+    }
+  }, [session]);
 
-  const toggleCod = (id: string) => {
-    setPolicies((prev) =>
-      prev.map((p) =>
-        p.provider_service_id === id
-          ? { ...p, cod_allowed: !p.cod_allowed, version: p.version + 1 }
-          : p,
-      ),
+  useEffect(() => {
+    void loadPolicies();
+  }, [loadPolicies]);
+
+  const patchPolicy = async (rule: CourierPolicyRule, patch: Partial<CourierPolicyRule>) => {
+    const res = await adminFetch<{ policy: CourierPolicyRule }>(
+      `/v1/admin/courier-policies/${encodeURIComponent(rule.provider_service_id)}`,
+      session,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          expected_version: rule.version,
+          enabled: patch.enabled ?? rule.enabled,
+          priority: patch.priority ?? rule.priority,
+          cod_allowed: patch.cod_allowed ?? rule.cod_allowed,
+          max_weight_g: patch.max_weight_g !== undefined ? patch.max_weight_g : rule.max_weight_g,
+          max_freight_paise:
+            patch.max_freight_paise !== undefined ? patch.max_freight_paise : rule.max_freight_paise,
+          excluded_states: patch.excluded_states ?? rule.excluded_states,
+          excluded_pins: patch.excluded_pins ?? rule.excluded_pins,
+          reason: "Admin courier policy update",
+        }),
+      },
     );
+    if (res.ok) {
+      setPolicies((prev) =>
+        prev.map((p) =>
+          p.provider_service_id === rule.provider_service_id ? res.data.policy : p,
+        ),
+      );
+      setStatusBanner(`Saved live policy v${res.data.policy.version} for ${rule.service_name}.`);
+    } else if (res.status === 0) {
+      setPolicies((prev) =>
+        prev.map((p) =>
+          p.provider_service_id === rule.provider_service_id
+            ? { ...p, ...patch, version: p.version + 1 }
+            : p,
+        ),
+      );
+      setStatusBanner("Updated in local offline fallback mode.");
+    } else {
+      setStatusBanner(`Rejected (${res.status}): ${res.message}`);
+    }
   };
 
   const eligibleSimulation = useMemo(() => {
@@ -84,11 +124,7 @@ export function CourierPolicyWorkspace() {
         if (!p.enabled) return false;
         if (p.excluded_pins.includes(simPin.trim())) return false;
         if (p.max_weight_g !== null && simWeightG > p.max_weight_g) return false;
-        const providerQuote = SIMULATED_PROVIDER_QUOTES.find(
-          (q) => q.provider_service_id === p.provider_service_id,
-        );
-        if (!providerQuote) return false;
-        if (simMode === "cod" && (!p.cod_allowed || !providerQuote.cod_supported)) return false;
+        if (simMode === "cod" && !p.cod_allowed) return false;
         return true;
       })
       .sort((a, b) => a.priority - b.priority);
@@ -110,10 +146,22 @@ export function CourierPolicyWorkspace() {
             Local DFF Courier Allow / Deny Policy (T05 Authority)
           </h2>
         </div>
-        <p style={{ margin: "0 0 16px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Disabling a courier excludes it from checkout quotes, fallback selection, manual override,
-          and new AWB dispatch. Existing AWBs are never silently altered.
+        <p style={{ margin: "0 0 12px", fontSize: "0.875rem", color: dffColors.mutedText }}>
+          Disabling a courier excludes it immediately from Storefront checkout quotes, fallback
+          selection, manual override, and new AWB dispatch. Existing AWBs are never silently altered.
         </p>
+
+        {!canManage && (
+          <div style={{ marginBottom: "12px", fontSize: "0.8125rem", color: "#92400E", backgroundColor: "#FFFBEB", padding: "8px 12px", borderRadius: "6px", border: "1px solid #D97706" }}>
+            Current role (<code>{session.role}</code>, MFA={String(session.mfaVerified)}) lacks{" "}
+            <code>shipping.manage</code>. Mutations will be denied by RBAC.
+          </div>
+        )}
+        {statusBanner && (
+          <div style={{ marginBottom: "12px", fontSize: "0.8125rem", color: dffColors.deepNavy }}>
+            {statusBanner}
+          </div>
+        )}
 
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
@@ -141,7 +189,7 @@ export function CourierPolicyWorkspace() {
                   <td style={{ padding: "12px 8px" }}>
                     <button
                       type="button"
-                      onClick={() => toggleEnabled(p.provider_service_id)}
+                      onClick={() => void patchPolicy(p, { enabled: !p.enabled })}
                       style={{
                         minHeight: "34px",
                         padding: "4px 12px",
@@ -160,7 +208,7 @@ export function CourierPolicyWorkspace() {
                   <td style={{ padding: "12px 8px" }}>
                     <button
                       type="button"
-                      onClick={() => toggleCod(p.provider_service_id)}
+                      onClick={() => void patchPolicy(p, { cod_allowed: !p.cod_allowed })}
                       style={{
                         minHeight: "32px",
                         padding: "4px 10px",

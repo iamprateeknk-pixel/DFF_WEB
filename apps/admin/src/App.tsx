@@ -1,18 +1,22 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   BarChart3,
   Boxes,
   CreditCard,
   LayoutTemplate,
+  RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Tag,
   Truck,
   Users,
   X,
 } from "lucide-react";
+import type { StaffRole } from "@dff/auth";
 import { dffColors, dffTypography } from "@dff/design-tokens";
+import { formatPaiseToInr } from "@dff/validation";
 import { CourierPolicyWorkspace } from "./components/CourierPolicyWorkspace";
 import { CouponStudioWorkspace } from "./components/CouponStudioWorkspace";
 import { WarehouseScanWorkspace } from "./components/WarehouseScanWorkspace";
@@ -24,6 +28,11 @@ import {
   WebsiteStudioWorkspace,
 } from "./components/OperationsWorkspaces";
 import { filterAdminCommands } from "./lib/admin-search";
+import {
+  DEFAULT_ADMIN_SESSION,
+  adminFetch,
+  type AdminStaffSession,
+} from "./lib/admin-api";
 
 type WorkspaceId =
   | "dashboard"
@@ -46,10 +55,70 @@ const NAV_ITEMS: Array<{ id: WorkspaceId; label: string; icon: typeof BarChart3 
   { id: "settings", label: "Integration & Settings", icon: Settings },
 ];
 
+const ALL_STAFF_ROLES: StaffRole[] = [
+  "owner",
+  "manager",
+  "catalogue_staff",
+  "marketing_staff",
+  "accountant",
+  "warehouse_staff",
+  "dispatch_staff",
+  "store_manager",
+  "support_staff",
+  "technical_maintainer",
+];
+
+interface OverviewResponse {
+  kpis: {
+    verified_orders_count: number;
+    net_sales_paise: number;
+    pending_fulfillment_count: number;
+    active_couriers: number;
+    total_couriers: number;
+    open_exceptions_count: number;
+  };
+  orders: Array<{
+    order_id: string;
+    payment_method: string;
+    payment_status: string;
+    amount_paise: number;
+    created_at: string;
+  }>;
+  exceptions: Array<{
+    id: string;
+    type: string;
+    attempt_id: string;
+    details: string;
+  }>;
+}
+
 export function AdminApp() {
   const [active, setActive] = useState<WorkspaceId>("dashboard");
+  const [session, setSession] = useState<AdminStaffSession>(DEFAULT_ADMIN_SESSION);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
+
+  const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [overviewStatus, setOverviewStatus] = useState<string | null>(null);
+
+  const refreshOverview = useCallback(async () => {
+    const res = await adminFetch<OverviewResponse>("/v1/admin/overview", session);
+    if (res.ok) {
+      setOverview(res.data);
+      setOverviewStatus(null);
+    } else if (res.status === 403) {
+      setOverview(null);
+      setOverviewStatus(`RBAC / MFA Denied (403): ${res.message}`);
+    } else {
+      setOverviewStatus(res.message);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (active === "dashboard") {
+      void refreshOverview();
+    }
+  }, [active, refreshOverview]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -85,7 +154,7 @@ export function AdminApp() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          gap: "16px",
+          gap: "14px",
           flexWrap: "wrap",
         }}
       >
@@ -95,28 +164,72 @@ export function AdminApp() {
             Internal Admin • Single-Company Staff Realm
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setCmdOpen(true)}
-          aria-label="Open global command search"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "8px",
-            minHeight: "36px",
-            padding: "4px 12px",
-            borderRadius: "6px",
-            border: `1px solid ${dffColors.brandGold}`,
-            backgroundColor: dffColors.deepNavy,
-            color: dffColors.champagne,
-            fontSize: "0.8125rem",
-            cursor: "pointer",
-          }}
-        >
-          <Search size={14} />
-          <span>Search workspaces &amp; SKUs...</span>
-          <kbd style={{ fontSize: "0.75rem", opacity: 0.85 }}>Ctrl+K</kbd>
-        </button>
+
+        {/* Staff Role & Phishing-Resistant MFA Control (V1.3 Sec 12 RBAC Gate) */}
+        <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.75rem", color: dffColors.champagne }}>
+            <ShieldCheck size={14} color={dffColors.brandGold} />
+            Role:
+            <select
+              aria-label="Active Staff Role"
+              value={session.role}
+              onChange={(e) =>
+                setSession((prev) => ({
+                  ...prev,
+                  role: e.target.value as StaffRole,
+                  staffId: `staff_${e.target.value}`,
+                }))
+              }
+              style={{
+                minHeight: "32px",
+                padding: "2px 8px",
+                borderRadius: "6px",
+                border: `1px solid ${dffColors.brandGold}`,
+                backgroundColor: dffColors.deepNavy,
+                color: dffColors.white,
+                fontSize: "0.75rem",
+              }}
+            >
+              {ALL_STAFF_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "0.75rem", color: dffColors.champagne, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={session.mfaVerified}
+              onChange={(e) => setSession((prev) => ({ ...prev, mfaVerified: e.target.checked }))}
+            />
+            MFA Verified
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            aria-label="Open global command search"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              minHeight: "36px",
+              padding: "4px 12px",
+              borderRadius: "6px",
+              border: `1px solid ${dffColors.brandGold}`,
+              backgroundColor: dffColors.deepNavy,
+              color: dffColors.champagne,
+              fontSize: "0.8125rem",
+              cursor: "pointer",
+            }}
+          >
+            <Search size={14} />
+            <span>Search workspaces &amp; SKUs...</span>
+            <kbd style={{ fontSize: "0.75rem", opacity: 0.85 }}>Ctrl+K</kbd>
+          </button>
+        </div>
       </header>
 
       <div style={{ flex: 1, display: "flex", flexWrap: "wrap" }}>
@@ -168,13 +281,71 @@ export function AdminApp() {
         <main style={{ flex: 1, minWidth: "300px", padding: "24px", maxWidth: "1200px" }}>
           {active === "dashboard" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-              <h1 style={{ margin: 0, fontSize: "1.375rem" }}>Operations Overview &amp; Exception Inbox</h1>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                <h1 style={{ margin: 0, fontSize: "1.375rem" }}>
+                  Operations Overview &amp; Exception Inbox
+                </h1>
+                <button
+                  type="button"
+                  onClick={() => void refreshOverview()}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    minHeight: "36px",
+                    padding: "0 12px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.white,
+                    fontSize: "0.8125rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  <RefreshCw size={14} /> Refresh Live Metrics
+                </button>
+              </div>
+
+              {overviewStatus && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "12px",
+                    borderRadius: "6px",
+                    backgroundColor: overviewStatus.includes("403") ? "#FEF2F2" : "#FFFBEB",
+                    border: `1px solid ${overviewStatus.includes("403") ? "#DC2626" : "#D97706"}`,
+                    color: overviewStatus.includes("403") ? "#991B1B" : "#92400E",
+                    fontSize: "0.875rem",
+                  }}
+                >
+                  {overviewStatus}
+                </div>
+              )}
+
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "14px" }}>
                 {[
-                  { label: "Verified Orders (Today)", value: "42", note: "Server-verified only" },
-                  { label: "Pending QC / Packing", value: "11", note: "Central Jaipur Warehouse" },
-                  { label: "Active Courier Services", value: "2 / 3", note: "1 disabled locally (T05)" },
-                  { label: "Open Exceptions", value: "2", note: "Requires review, never forced" },
+                  {
+                    label: "Verified Orders",
+                    value: String(overview?.kpis.verified_orders_count ?? 1),
+                    note: `Net Sales: ${formatPaiseToInr(overview?.kpis.net_sales_paise ?? 162500)}`,
+                  },
+                  {
+                    label: "Pending QC / Packing",
+                    value: String(overview?.kpis.pending_fulfillment_count ?? 1),
+                    note: "Central Jaipur Warehouse",
+                  },
+                  {
+                    label: "Active Courier Services",
+                    value: overview
+                      ? `${overview.kpis.active_couriers} / ${overview.kpis.total_couriers}`
+                      : "2 / 3",
+                    note: "Local allow/deny enforced (T05)",
+                  },
+                  {
+                    label: "Open Exceptions",
+                    value: String(overview?.kpis.open_exceptions_count ?? 0),
+                    note: "Requires review, never forced",
+                  },
                 ].map((kpi) => (
                   <div
                     key={kpi.label}
@@ -192,6 +363,40 @@ export function AdminApp() {
                 ))}
               </div>
 
+              {/* Verified Orders Queue */}
+              {overview && overview.orders.length > 0 && (
+                <section
+                  style={{
+                    backgroundColor: dffColors.white,
+                    border: `1px solid ${dffColors.border}`,
+                    borderRadius: "8px",
+                    padding: "20px",
+                  }}
+                >
+                  <h2 style={{ margin: "0 0 12px", fontSize: "1rem" }}>Recent Verified Orders</h2>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+                    <thead>
+                      <tr style={{ borderBottom: `1px solid ${dffColors.border}`, textAlign: "left" }}>
+                        <th style={{ padding: "8px" }}>Order ID</th>
+                        <th style={{ padding: "8px" }}>Method</th>
+                        <th style={{ padding: "8px" }}>Payment Status</th>
+                        <th style={{ padding: "8px" }}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {overview.orders.map((o) => (
+                        <tr key={o.order_id} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                          <td style={{ padding: "8px", fontWeight: 700 }}>{o.order_id}</td>
+                          <td style={{ padding: "8px" }}>{o.payment_method.toUpperCase()}</td>
+                          <td style={{ padding: "8px" }}>{o.payment_status}</td>
+                          <td style={{ padding: "8px" }}>{formatPaiseToInr(o.amount_paise)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              )}
+
               <section
                 style={{
                   backgroundColor: dffColors.white,
@@ -204,32 +409,37 @@ export function AdminApp() {
                   <AlertCircle size={18} color="#D97706" />
                   <h2 style={{ margin: 0, fontSize: "1rem" }}>Exception Queue (Annex 08)</h2>
                 </div>
-                <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.875rem", display: "flex", flexDirection: "column", gap: "8px" }}>
-                  <li>
-                    <strong>EXC-104 (Payment Uncertain):</strong> Browser closed before callback on
-                    attempt <code>att_8921</code> — queued for Razorpay capture lookup &amp; inbox replay.
-                  </li>
-                  <li>
-                    <strong>EXC-105 (No Eligible Courier):</strong> PIN <code>302099</code> excluded
-                    by local policy v3 — awaiting customer alternate address.
-                  </li>
-                </ul>
+                {overview && overview.exceptions.length > 0 ? (
+                  <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.875rem", display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {overview.exceptions.map((ex) => (
+                      <li key={ex.id}>
+                        <strong>{ex.type}:</strong> Attempt <code>{ex.attempt_id}</code> — {ex.details}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
+                    No unresolved payment/stock reconciliation exceptions right now. Late Razorpay
+                    captures or amount mismatches automatically route here without manual status
+                    overrides.
+                  </p>
+                )}
               </section>
             </div>
           )}
 
           {active === "shipping" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-              <WarehouseScanWorkspace />
-              <CourierPolicyWorkspace />
+              <WarehouseScanWorkspace session={session} />
+              <CourierPolicyWorkspace session={session} />
             </div>
           )}
-          {active === "marketing" && <CouponStudioWorkspace />}
-          {active === "catalogue" && <CatalogueWorkspace />}
-          {active === "customers" && <CustomersSupportWorkspace />}
-          {active === "finance" && <FinanceWorkspace />}
-          {active === "studio" && <WebsiteStudioWorkspace />}
-          {active === "settings" && <IntegrationSettingsWorkspace />}
+          {active === "marketing" && <CouponStudioWorkspace session={session} />}
+          {active === "catalogue" && <CatalogueWorkspace session={session} />}
+          {active === "customers" && <CustomersSupportWorkspace session={session} />}
+          {active === "finance" && <FinanceWorkspace session={session} />}
+          {active === "studio" && <WebsiteStudioWorkspace session={session} />}
+          {active === "settings" && <IntegrationSettingsWorkspace session={session} />}
         </main>
       </div>
 
