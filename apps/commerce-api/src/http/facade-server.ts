@@ -216,7 +216,9 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
   const couponRateLimiter = new SlidingWindowRateLimiter(10, 60_000);
   const allowedOrigins = deps.allowedCorsOrigins ?? [
     "http://localhost:3000",
+    "http://127.0.0.1:3000",
     "http://localhost:5173",
+    "http://127.0.0.1:5173",
   ];
 
   const getAvailQty = deps.inventory

@@ -48,9 +48,15 @@ for (const viewport of [
         timeout: 8000,
       });
 
-      // Unserviceable PIN (999999) blocks payment while preserving cart
+      // Unserviceable PIN (302099) blocks payment while preserving cart (T03)
+      await pinInput.fill("302099");
+      await expect(page.getByText(/Delivery Not Available|unserviceable/i)).toBeVisible({
+        timeout: 8000,
+      });
+
+      // Carrier timeout PIN (999999) pauses payment safely with retry (T04)
       await pinInput.fill("999999");
-      await expect(page.getByText(/not currently serviceable|unserviceable/i)).toBeVisible({
+      await expect(page.getByText(/Serviceability Unknown|Payment Paused/i)).toBeVisible({
         timeout: 8000,
       });
     });

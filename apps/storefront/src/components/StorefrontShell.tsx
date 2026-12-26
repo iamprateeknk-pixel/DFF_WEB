@@ -96,10 +96,8 @@ export function StorefrontShell({
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onSearchChange) {
-      const q = localSearch.trim();
-      router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
-    }
+    const q = currentSearch.trim();
+    router.push(q ? `/search?q=${encodeURIComponent(q)}` : "/search");
   };
 
   return (

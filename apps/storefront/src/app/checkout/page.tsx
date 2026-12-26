@@ -906,76 +906,76 @@ export default function CheckoutPage() {
                 )}
 
                 <div style={{ display: "grid", gap: "12px" }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       Full Name
                       <input
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Aarav Sharma"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       10-Digit Mobile
                       <input
                         value={phone}
                         onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
                         placeholder="9829012345"
                         inputMode="tel"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px" }}>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       6-Digit PIN Code
                       <input
                         value={pinCode}
                         onChange={(e) => setPinCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                         placeholder="302001"
                         inputMode="numeric"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1.5px solid ${dffColors.brandNavy}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1.5px solid ${dffColors.brandNavy}` }}
                       />
                     </label>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       City
                       <input
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
                         placeholder="Jaipur"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       State
                       <input
                         value={stateName}
                         onChange={(e) => setStateName(e.target.value)}
                         placeholder="Rajasthan"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
                   </div>
 
-                  <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "12px" }}>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       House / Flat / Street Address
                       <input
                         value={line1}
                         onChange={(e) => setLine1(e.target.value)}
                         placeholder="42 MI Road, Near Panch Batti"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
-                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
                       Landmark (Optional)
                       <input
                         value={landmark}
                         onChange={(e) => setLandmark(e.target.value)}
                         placeholder="Opposite Central Park Gate 2"
-                        style={{ minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
                   </div>
