@@ -15,4 +15,6 @@ RUN addgroup -S dff && adduser -S dff -G dff
 COPY --from=builder --chown=dff:dff /app ./
 USER dff
 EXPOSE 9000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:9000/health >/dev/null || exit 1
 CMD ["node", "apps/commerce-api/dist/server.js"]

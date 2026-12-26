@@ -15,4 +15,6 @@ RUN addgroup -S dff && adduser -S dff -G dff
 COPY --from=builder --chown=dff:dff /app ./
 USER dff
 EXPOSE 3000
-CMD ["pnpm", "--filter", "@dff/storefront", "start"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1
+CMD ["./apps/storefront/node_modules/.bin/next", "start", "apps/storefront", "-p", "3000", "-H", "0.0.0.0"]

@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Repeatable Transactional SQL Migration Runner for DFF Extensions (V1.3 Annex 03 & 05).
  * Discovers ordered *_up.sql and *_down.sql migrations, tracks applied SHA-256 checksums
  * in dff_schema_migrations, and executes inside BEGIN/COMMIT transactions.
  */
+
+const DEFAULT_MIGRATIONS_DIR = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../migrations",
+);
 
 export interface SqlQueryResult<TRow = Record<string, unknown>> {
   rows: TRow[];
@@ -30,7 +36,7 @@ export interface MigrationPair {
 }
 
 export function discoverMigrations(migrationsDir?: string): MigrationPair[] {
-  const dir = migrationsDir ?? resolve(process.cwd(), "migrations");
+  const dir = migrationsDir ?? DEFAULT_MIGRATIONS_DIR;
   const files = readdirSync(dir).sort();
   const upFiles = files.filter((f) => f.endsWith("_up.sql"));
 
