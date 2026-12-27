@@ -1,0 +1,131 @@
+# Full-Stack Staging Deployment Compose (V1.3 Section 20 & Annex 05)
+# Requires a populated .env file (never commit real secrets).
+# Validate: docker compose -f infrastructure/docker/docker-compose.staging.yml --env-file .env.example config
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dff_staging}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in env}
+      POSTGRES_DB: ${POSTGRES_DB:-dff_commerce_staging}
+    volumes:
+      - dff_staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dff_staging} -d ${POSTGRES_DB:-dff_commerce_staging}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - dff_internal
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - dff_staging_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - dff_internal
+
+  commerce-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "9000"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in env}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in env}
+      COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in env}
+      STORE_CORS: ${STORE_CORS:?Set STORE_CORS in env}
+      ADMIN_CORS: ${ADMIN_CORS:?Set ADMIN_CORS in env}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      SHIPROCKET_WEBHOOK_TOKEN: ${SHIPROCKET_WEBHOOK_TOKEN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+  storefront:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.storefront
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_COMMERCE_API_URL: ${NEXT_PUBLIC_COMMERCE_API_URL:?Set NEXT_PUBLIC_COMMERCE_API_URL in env}
+    depends_on:
+      commerce-api:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.admin
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      commerce-api:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      STOREFRONT_DOMAIN: ${STOREFRONT_DOMAIN:-staging.dryfruitfarm.in}
+      API_DOMAIN: ${API_DOMAIN:-api-staging.dryfruitfarm.in}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin-staging.dryfruitfarm.in}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - dff_caddy_data:/data
+      - dff_caddy_config:/config
+    depends_on:
+      commerce-api:
+        condition: service_healthy
+      storefront:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+volumes:
+  dff_staging_pgdata:
+  dff_staging_redis:
+  dff_caddy_data:
+  dff_caddy_config:
+
+networks:
+  dff_internal:
+    driver: bridge

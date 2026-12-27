@@ -1,0 +1,47 @@
+# Reverse Proxy & TLS Termination for DFFCommerce OS (V1.3 Sections 19 & 20)
+# Enforces HSTS, nosniff, frame denial, and private no-store on sensitive commerce routes.
+
+{$STOREFRONT_DOMAIN:staging.dryfruitfarm.in} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	@sensitive path /checkout* /account* /track* /cart*
+	header @sensitive Cache-Control "private, no-store"
+
+	reverse_proxy storefront:3000
+}
+
+{$API_DOMAIN:api-staging.dryfruitfarm.in} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	reverse_proxy commerce-api:9000
+}
+
+{$ADMIN_DOMAIN:admin-staging.dryfruitfarm.in} {
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Cache-Control "private, no-store"
+		-Server
+	}
+
+	reverse_proxy admin:8080
+}
