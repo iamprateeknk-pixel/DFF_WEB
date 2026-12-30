@@ -82,6 +82,9 @@ const REQUIRED_OPENAPI_PATHS = [
   "/v1/admin/analytics/profit",
   "/v1/admin/abandoned-carts",
   "/v1/admin/abandoned-carts/dispatch",
+  "/v1/admin/couriers/rates",
+  "/v1/admin/parcels/{id}/sync-tracking",
+  "/v1/webhooks/couriers/{provider}",
 ] as const;
 
 describe("OpenAPI 3.1 Contract Completeness (V1.3 Section 17 & Annex 04)", () => {

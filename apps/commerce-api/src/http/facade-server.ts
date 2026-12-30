@@ -81,6 +81,7 @@ export interface FacadeDeps {
   outbox?: import("../modules/integration-hub/outbox-worker.js").DurableOutboxWorker;
   audit?: import("../modules/audit/audit-service.js").AuditTrailService;
   pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
+  courierOrchestrator?: import("../integrations/couriers/multi-courier-orchestrator.js").MultiCourierOrchestrator;
   courierPolicies?: CourierPolicyRule[];
   shiprocketWebhookToken?: string;
   razorpaySandboxSecret?: string;
@@ -894,10 +895,72 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         }
         const fulfillmentId = decodeURIComponent(parcelAssignMatch[1]!);
         const body = await readJsonBody(req);
+        const serviceId = String(body.courier_service_id ?? "");
+        const existingFulfillment = deps.warehouse.getFulfillment(fulfillmentId);
+
+        let shipmentInfo: Awaited<
+          ReturnType<
+            NonNullable<FacadeDeps["courierOrchestrator"]>["createShipmentAndAwb"]
+          >
+        > | null = null;
+        let pickupInfo: Awaited<
+          ReturnType<NonNullable<FacadeDeps["courierOrchestrator"]>["schedulePickup"]>
+        > | null = null;
+        let resolvedAwb =
+          typeof body.awb_number === "string" && body.awb_number.trim()
+            ? body.awb_number.trim()
+            : `AWB-${randomUUID().slice(0, 8).toUpperCase()}`;
+
+        const matchedPolicy = deps.courierPolicies.find(
+          (p) => p.provider_service_id === serviceId && p.enabled,
+        );
+
+        if (
+          deps.courierOrchestrator &&
+          existingFulfillment &&
+          existingFulfillment.fulfillment_status === "qc_passed" &&
+          matchedPolicy
+        ) {
+          const provider = deps.courierOrchestrator.resolveProviderForService(
+            serviceId,
+            deps.courierPolicies,
+          );
+          shipmentInfo = await deps.courierOrchestrator.createShipmentAndAwb(
+            provider,
+            {
+              order_id: existingFulfillment.order_id,
+              fulfillment_id: fulfillmentId,
+              provider_service_id: serviceId,
+              pickup_pin: String(body.pickup_pin ?? "302001"),
+              delivery_pin: String(body.delivery_pin ?? "302001"),
+              delivery_city: String(body.delivery_city ?? "Jaipur"),
+              delivery_state: String(body.delivery_state ?? "Rajasthan"),
+              recipient_name: String(body.recipient_name ?? "DFF Customer"),
+              recipient_phone: String(body.recipient_phone ?? "9829012345"),
+              address_line1: String(body.address_line1 ?? "MI Road, Jaipur"),
+              gross_weight_g: existingFulfillment.packed_gross_weight_g ?? 560,
+              payment_method: body.payment_method === "cod" ? "cod" : "prepaid",
+              order_total_paise: Number(body.order_total_paise ?? 162500),
+              items: [
+                {
+                  sku: existingFulfillment.expected_sku,
+                  name: existingFulfillment.expected_sku,
+                  quantity: existingFulfillment.expected_qty,
+                  unit_price_paise: Number(body.order_total_paise ?? 162500),
+                },
+              ],
+            },
+          );
+          if (!(typeof body.awb_number === "string" && body.awb_number.trim())) {
+            resolvedAwb = shipmentInfo.awb_number;
+          }
+          pickupInfo = await deps.courierOrchestrator.schedulePickup(provider, resolvedAwb);
+        }
+
         const assigned = deps.warehouse.assignAwb({
           fulfillment_id: fulfillmentId,
-          courier_service_id: String(body.courier_service_id ?? ""),
-          awb_number: String(body.awb_number ?? `AWB-${randomUUID().slice(0, 8).toUpperCase()}`),
+          courier_service_id: serviceId,
+          awb_number: resolvedAwb,
           policies: deps.courierPolicies,
         });
         if (!assigned.ok) {
@@ -905,15 +968,39 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(status, assigned.code, `AWB assignment blocked: ${assigned.code}`, false);
           return;
         }
+        if (assigned.record.parcel_id && matchedPolicy) {
+          deps.tracking.registerParcel({
+            parcel_id: assigned.record.parcel_id,
+            order_id: assigned.record.order_id,
+            carrier_name: matchedPolicy.service_name,
+            awb_number: resolvedAwb,
+            recipient_city_state: `${String(body.delivery_city ?? "Jaipur")}, ${String(body.delivery_state ?? "Rajasthan")}`,
+            estimated_delivery_date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10),
+          });
+        }
         deps.audit?.record({
           actor_id: principal.id,
           actor_realm: "staff",
           action: "shipping.awb.assigned",
           resource_type: "fulfillment",
           resource_id: fulfillmentId,
-          after: assigned.record,
+          after: {
+            fulfillment: assigned.record,
+            shipment: shipmentInfo,
+            pickup: pickupInfo,
+          },
         });
-        json(200, { fulfillment: assigned.record }, "private, no-store");
+        json(
+          200,
+          {
+            fulfillment: assigned.record,
+            shipment: shipmentInfo,
+            pickup: pickupInfo,
+          },
+          "private, no-store",
+        );
         return;
       }
 

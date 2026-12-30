@@ -17,6 +17,7 @@ import { GrowthAnalyticsService } from "./modules/omnichannel/growth-analytics-s
 import { DurableOutboxWorker } from "./modules/integration-hub/outbox-worker.js";
 import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
+import { MultiCourierOrchestrator } from "./integrations/couriers/index.js";
 import { createStaffPrincipalResolver } from "./security/staff-auth.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
 import { runMigrationsUp } from "./db/migration-runner.js";
@@ -295,7 +296,7 @@ const courierPolicies: CourierPolicyRule[] = [
   {
     provider: "shiprocket",
     provider_service_id: "sr_bluedart_air",
-    service_name: "BlueDart Air",
+    service_name: "Shiprocket • BlueDart Air",
     enabled: false,
     priority: 1,
     cod_allowed: true,
@@ -306,11 +307,50 @@ const courierPolicies: CourierPolicyRule[] = [
     version: 3,
   },
   {
-    provider: "shiprocket",
-    provider_service_id: "sr_delhivery_surface",
-    service_name: "Delhivery Surface",
+    provider: "bluedart",
+    provider_service_id: "bd_direct_apex_air",
+    service_name: "Blue Dart Direct Apex Air",
     enabled: true,
     priority: 2,
+    cod_allowed: true,
+    max_weight_g: 10000,
+    max_freight_paise: 18000,
+    excluded_states: [],
+    excluded_pins: ["302099"],
+    version: 1,
+  },
+  {
+    provider: "delhivery",
+    provider_service_id: "dlv_direct_surface",
+    service_name: "Delhivery Direct Surface",
+    enabled: true,
+    priority: 3,
+    cod_allowed: true,
+    max_weight_g: 10000,
+    max_freight_paise: 15000,
+    excluded_states: ["Assam"],
+    excluded_pins: ["302099"],
+    version: 1,
+  },
+  {
+    provider: "shipmozo",
+    provider_service_id: "smz_priority_air",
+    service_name: "Shipmozo • Priority Air",
+    enabled: true,
+    priority: 4,
+    cod_allowed: true,
+    max_weight_g: 10000,
+    max_freight_paise: 15000,
+    excluded_states: [],
+    excluded_pins: ["302099"],
+    version: 1,
+  },
+  {
+    provider: "shiprocket",
+    provider_service_id: "sr_delhivery_surface",
+    service_name: "Shiprocket • Delhivery Surface",
+    enabled: true,
+    priority: 5,
     cod_allowed: true,
     max_weight_g: 10000,
     max_freight_paise: 15000,
@@ -319,11 +359,24 @@ const courierPolicies: CourierPolicyRule[] = [
     version: 2,
   },
   {
+    provider: "shipmozo",
+    provider_service_id: "smz_surface_saver",
+    service_name: "Shipmozo • Surface Saver",
+    enabled: true,
+    priority: 6,
+    cod_allowed: true,
+    max_weight_g: 10000,
+    max_freight_paise: 12000,
+    excluded_states: [],
+    excluded_pins: ["302099"],
+    version: 1,
+  },
+  {
     provider: "shiprocket",
     provider_service_id: "sr_xpressbees",
-    service_name: "XpressBees Standard",
+    service_name: "Shiprocket • XpressBees Standard",
     enabled: true,
-    priority: 3,
+    priority: 7,
     cod_allowed: false,
     max_weight_g: 2500,
     max_freight_paise: 10000,
@@ -332,6 +385,8 @@ const courierPolicies: CourierPolicyRule[] = [
     version: 1,
   },
 ];
+
+const courierOrchestrator = new MultiCourierOrchestrator();
 
 const promotions = new PromotionEngine();
 promotions.upsertRule({
@@ -417,42 +472,13 @@ promotions.upsertRule({
 
 const checkout = new CheckoutPaymentService({
   pickupPin: process.env.SHIPROCKET_DEFAULT_PICKUP_PIN ?? "302001",
-  freeShippingThresholdPaise: 99900,
+  freeShippingThresholdPaise: 149900,
   flatShippingPaise: 6500,
   codFeePaise: 4000,
   quoteTtlMs: 10 * 60 * 1000,
   razorpaySecret,
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET ?? "local-dev-webhook-secret",
-  shiprocket: {
-    async fetchQuotes({ delivery_pin }) {
-      if (delivery_pin === "999999") {
-        throw new Error("SHIPROCKET_SIMULATED_TIMEOUT");
-      }
-      return [
-        {
-          provider_service_id: "sr_bluedart_air",
-          service_name: "BlueDart Air",
-          freight_paise: 9500,
-          eta_days: 2,
-          cod_supported: true,
-        },
-        {
-          provider_service_id: "sr_delhivery_surface",
-          service_name: "Delhivery Surface",
-          freight_paise: 6500,
-          eta_days: 3,
-          cod_supported: true,
-        },
-        {
-          provider_service_id: "sr_xpressbees",
-          service_name: "XpressBees Standard",
-          freight_paise: 5500,
-          eta_days: 4,
-          cod_supported: false,
-        },
-      ];
-    },
-  },
+  shiprocket: courierOrchestrator,
   inventory,
   getLocalCourierPolicies: () => courierPolicies,
 });
@@ -674,8 +700,29 @@ integrationHub.register(
 integrationHub.register(
   new ConfigurableProviderAdapter({
     provider: "shiprocket",
-    mode: "sandbox",
+    mode: courierOrchestrator.getAdapter("shiprocket")?.isLiveConfigured() ? "live" : "sandbox",
     credentialValue: process.env.SHIPROCKET_EMAIL,
+  }),
+);
+integrationHub.register(
+  new ConfigurableProviderAdapter({
+    provider: "shipmozo",
+    mode: courierOrchestrator.getAdapter("shipmozo")?.isLiveConfigured() ? "live" : "sandbox",
+    credentialValue: process.env.SHIPMOZO_PUBLIC_KEY,
+  }),
+);
+integrationHub.register(
+  new ConfigurableProviderAdapter({
+    provider: "delhivery",
+    mode: courierOrchestrator.getAdapter("delhivery")?.isLiveConfigured() ? "live" : "sandbox",
+    credentialValue: process.env.DELHIVERY_API_TOKEN,
+  }),
+);
+integrationHub.register(
+  new ConfigurableProviderAdapter({
+    provider: "bluedart",
+    mode: courierOrchestrator.getAdapter("bluedart")?.isLiveConfigured() ? "live" : "sandbox",
+    credentialValue: process.env.BLUEDART_LICENCE_KEY,
   }),
 );
 integrationHub.register(
@@ -726,6 +773,7 @@ const server = createCommerceFacadeServer({
   outbox,
   audit,
   pgRepository,
+  courierOrchestrator,
   courierPolicies,
   shiprocketWebhookToken: process.env.SHIPROCKET_WEBHOOK_TOKEN ?? "local-dev-shiprocket-webhook",
   razorpaySandboxSecret: razorpaySecret,

@@ -19,6 +19,7 @@ interface FulfillmentDto {
   expected_sku: string;
   expected_qty: number;
   fulfillment_status: Stage;
+  parcel_id?: string | null;
   courier_service_id: string | null;
   awb_number: string | null;
 }
@@ -169,6 +170,33 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
     }
   };
 
+  const handleSyncLiveTracking = async () => {
+    if (!activeTask.awb_number) return;
+    const res = await adminFetch<{
+      tracking: { provider: string; current_status: string; checkpoints: Array<{ location: string; raw_message: string }> };
+      ingested_count: number;
+    }>(
+      `/v1/admin/parcels/${encodeURIComponent(activeTask.fulfillment_id)}/sync-tracking`,
+      session,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          awb_number: activeTask.awb_number,
+          parcel_id: activeTask.parcel_id ?? activeTask.fulfillment_id,
+        }),
+      },
+    );
+    if (res.ok) {
+      setMessage({
+        type: "ok",
+        text: `Synced ${res.data.tracking.provider.toUpperCase()} live tracking (${res.data.tracking.current_status}) — ${res.data.tracking.checkpoints.length} checkpoints pushed to customer /track.`,
+      });
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: `Tracking sync failed (${res.status}): ${res.message}` });
+    }
+  };
+
   const stage = activeTask.fulfillment_status;
 
   return (
@@ -239,15 +267,19 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
             />
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600 }}>
-            Courier for AWB
+            Courier for AWB &amp; Manifest
             <select
               value={courierId}
               onChange={(e) => setCourierId(e.target.value)}
               style={{ minHeight: "36px", padding: "6px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
             >
-              <option value="sr_delhivery_surface">Delhivery Surface (Enabled)</option>
-              <option value="sr_xpressbees">XpressBees Standard (Enabled)</option>
-              <option value="sr_bluedart_air">BlueDart Air (Disabled — test T05 block)</option>
+              <option value="bd_direct_apex_air">Blue Dart Direct Apex Air</option>
+              <option value="dlv_direct_surface">Delhivery Direct Surface</option>
+              <option value="smz_priority_air">Shipmozo • Priority Air</option>
+              <option value="smz_surface_saver">Shipmozo • Surface Saver</option>
+              <option value="sr_delhivery_surface">Shiprocket • Delhivery Surface</option>
+              <option value="sr_xpressbees">Shiprocket • XpressBees Standard</option>
+              <option value="sr_bluedart_air">Shiprocket • BlueDart Air (Disabled — test T05 block)</option>
             </select>
           </label>
         </div>
@@ -323,6 +355,15 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
           >
             5. Confirm Carrier Handover
           </button>
+          {activeTask.awb_number && (
+            <button
+              type="button"
+              onClick={() => void handleSyncLiveTracking()}
+              style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, color: dffColors.brandNavy, fontWeight: 700, cursor: "pointer" }}
+            >
+              6. Sync Live Tracking
+            </button>
+          )}
         </div>
 
         {message && (

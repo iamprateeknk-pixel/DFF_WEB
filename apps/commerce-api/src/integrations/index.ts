@@ -5,6 +5,9 @@
 export type ExternalProviderName =
   | "razorpay"
   | "shiprocket"
+  | "shipmozo"
+  | "delhivery"
+  | "bluedart"
   | "aisensy"
   | "msg91"
   | "email"
@@ -25,3 +28,4 @@ export interface IntegrationAdapter {
 
 export * from "./razorpay/signature.js";
 export * from "./adapters.js";
+export * from "./couriers/index.js";

@@ -92,7 +92,7 @@ export class DffPostgresRepository implements AuditPersistenceSink {
 
   async listCourierPolicies(): Promise<CourierPolicyRule[]> {
     const res: SqlQueryResult<{
-      provider: "shiprocket";
+      provider: CourierPolicyRule["provider"];
       provider_service_id: string;
       service_name: string;
       enabled: boolean;

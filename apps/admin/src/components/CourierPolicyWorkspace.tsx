@@ -60,6 +60,43 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
   const [simPin, setSimPin] = useState("302001");
   const [simWeightG, setSimWeightG] = useState(1000);
   const [simMode, setSimMode] = useState<"prepaid" | "cod">("prepaid");
+  const [liveRates, setLiveRates] = useState<
+    Array<{
+      provider: string;
+      provider_service_id: string;
+      service_name: string;
+      freight_paise: number;
+      eta_days: number;
+      cod_supported: boolean;
+      mode: string;
+    }>
+  >([]);
+
+  const handleCompareLiveRates = async () => {
+    const res = await adminFetch<{ eligible_quotes: typeof liveRates }>(
+      "/v1/admin/couriers/rates",
+      session,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          delivery_pin: simPin,
+          delivery_state: "Rajasthan",
+          gross_weight_g: simWeightG,
+          payment_preference: simMode,
+        }),
+      },
+    );
+    if (res.ok) {
+      if (Array.isArray(res.data.eligible_quotes)) {
+        setLiveRates(res.data.eligible_quotes);
+        setStatusBanner(
+          `Compared live rates across Blue Dart, Delhivery, Shiprocket & Shipmozo: ${res.data.eligible_quotes.length} eligible option(s).`,
+        );
+      }
+    } else {
+      setStatusBanner(`Rate check (${res.status}): ${res.message}`);
+    }
+  };
 
   const loadPolicies = useCallback(async () => {
     const res = await adminFetch<{ policies: CourierPolicyRule[] }>(
@@ -355,7 +392,7 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
         </div>
       </div>
 
-      {/* Live Policy Simulator */}
+      {/* Live Policy Simulator & 4-Provider Rate Comparator */}
       <div
         style={{
           backgroundColor: dffColors.white,
@@ -364,7 +401,28 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
           padding: "20px",
         }}
       >
-        <h3 style={{ margin: "0 0 12px", fontSize: "1rem" }}>Live Policy Simulator</h3>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+          <h3 style={{ margin: 0, fontSize: "1rem" }}>
+            Live Multi-Courier Rate &amp; Policy Simulator (Blue Dart • Delhivery • Shiprocket • Shipmozo)
+          </h3>
+          <button
+            type="button"
+            onClick={() => void handleCompareLiveRates()}
+            style={{
+              minHeight: "36px",
+              padding: "0 14px",
+              borderRadius: "6px",
+              border: "none",
+              backgroundColor: dffColors.brandNavy,
+              color: dffColors.white,
+              fontWeight: 600,
+              fontSize: "0.8125rem",
+              cursor: "pointer",
+            }}
+          >
+            Compare Live Rates
+          </button>
+        </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", marginBottom: "16px" }}>
           <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
             Delivery PIN
@@ -395,6 +453,26 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
             </select>
           </label>
         </div>
+
+        {liveRates.length > 0 && (
+          <div style={{ marginBottom: "14px", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}` }}>
+            <div style={{ fontSize: "0.75rem", fontWeight: 700, marginBottom: "8px", color: dffColors.brandNavy }}>
+              Live Provider Rate Comparison ({liveRates.length} eligible services):
+            </div>
+            <div style={{ display: "grid", gap: "6px" }}>
+              {liveRates.map((r) => (
+                <div key={r.provider_service_id} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", fontSize: "0.8125rem", padding: "6px 8px", borderRadius: "4px", backgroundColor: dffColors.white }}>
+                  <span>
+                    <strong style={{ textTransform: "uppercase" }}>[{r.provider}]</strong> {r.service_name} ({r.mode})
+                  </span>
+                  <span>
+                    <strong>{formatPaiseToInr(r.freight_paise)}</strong> • {r.eta_days}d ETA • {r.cod_supported ? "COD OK" : "Prepaid Only"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {eligibleSimulation.length === 0 ? (
           <div

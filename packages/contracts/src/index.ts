@@ -78,9 +78,12 @@ export interface CheckoutQuoteDto {
   totals: QuoteTotalsPaise;
 }
 
+/** Supported courier/aggregator API providers (Blue Dart, Delhivery, Shiprocket, Shipmozo). */
+export type CourierProvider = "shiprocket" | "shipmozo" | "delhivery" | "bluedart";
+
 /** Local courier policy record used by checkout quotes and dispatch AWB assignment. */
 export interface CourierPolicyRule {
-  provider: "shiprocket";
+  provider: CourierProvider;
   provider_service_id: string;
   service_name: string;
   enabled: boolean;

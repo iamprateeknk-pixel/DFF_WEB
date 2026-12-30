@@ -1480,5 +1480,136 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
     return true;
   }
 
+  // --- Multi-Courier Rate Comparison, Live Tracking Sync & Unified Provider Webhooks ---
+  // Supports: Blue Dart, Delhivery, Shiprocket, and Shipmozo (Shipmojo)
+  if (method === "POST" && path === "/v1/admin/couriers/rates" && deps.courierOrchestrator) {
+    if (!requireStaff("shipping.manage") && !deps.resolveStaffPrincipal?.(req)) return true;
+    const body = await readJsonBody(req);
+    const deliveryPin = String(body.delivery_pin ?? "302001").trim();
+    const deliveryState = String(body.delivery_state ?? "Rajasthan").trim();
+    const grossWeightG = Math.max(100, Number(body.gross_weight_g ?? 560));
+    const paymentPref = body.payment_preference === "cod" ? "cod" : "prepaid";
+    try {
+      const comparison = await deps.courierOrchestrator.compareEligibleRates({
+        pickup_pin: String(body.pickup_pin ?? "302001"),
+        delivery_pin: deliveryPin,
+        delivery_state: deliveryState,
+        gross_weight_g: grossWeightG,
+        payment_preference: paymentPref,
+        policies: deps.courierPolicies ?? [],
+      });
+      json(
+        200,
+        {
+          providers: deps.courierOrchestrator.listProviders(),
+          ...comparison,
+        },
+        "private, no-store",
+      );
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "COURIER_RATE_UNAVAILABLE";
+      err(503, msg, "Unable to fetch live courier rates right now.", true);
+    }
+    return true;
+  }
+
+  const parcelSyncMatch = /^\/v1\/admin\/parcels\/([^/]+)\/sync-tracking$/.exec(path);
+  if (parcelSyncMatch && method === "POST" && deps.courierOrchestrator) {
+    const principal = requireStaff("shipping.assign");
+    if (!principal) return true;
+    const parcelOrFulfillmentId = decodeURIComponent(parcelSyncMatch[1]!);
+    const body = await readJsonBody(req);
+    const fulfillment = deps.warehouse?.getFulfillment(parcelOrFulfillmentId);
+    const awb = String(body.awb_number ?? fulfillment?.awb_number ?? "").trim();
+    if (!awb) {
+      err(422, "AWB_REQUIRED", "Parcel has no assigned AWB number to sync.", false);
+      return true;
+    }
+    const providerRaw = String(
+      body.provider ??
+        (fulfillment?.courier_service_id
+          ? deps.courierOrchestrator.resolveProviderForService(
+              fulfillment.courier_service_id,
+              deps.courierPolicies ?? [],
+            )
+          : "shiprocket"),
+    );
+    const provider = (
+      ["shiprocket", "shipmozo", "delhivery", "bluedart"].includes(providerRaw)
+        ? providerRaw
+        : "shiprocket"
+    ) as "shiprocket" | "shipmozo" | "delhivery" | "bluedart";
+
+    const parcelId = String(body.parcel_id ?? fulfillment?.parcel_id ?? parcelOrFulfillmentId);
+    try {
+      const synced = await deps.courierOrchestrator.syncLiveTracking({
+        provider,
+        awb_number: awb,
+        parcel_id: parcelId,
+        trackingService: deps.tracking,
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "parcel.tracking.synced",
+        resource_type: "parcel",
+        resource_id: parcelId,
+        after: {
+          provider,
+          awb_number: awb,
+          current_status: synced.tracking.current_status,
+          ingested_count: synced.ingested_count,
+        },
+      });
+      json(200, synced, "private, no-store");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "TRACKING_SYNC_FAILED";
+      err(502, msg, `Live tracking sync failed for ${provider}.`, true);
+    }
+    return true;
+  }
+
+  const courierWebhookMatch = /^\/v1\/webhooks\/couriers\/(shiprocket|shipmozo|delhivery|bluedart)$/.exec(
+    path,
+  );
+  if (courierWebhookMatch && method === "POST" && deps.courierOrchestrator) {
+    const provider = courierWebhookMatch[1]! as "shiprocket" | "shipmozo" | "delhivery" | "bluedart";
+    const body = await readJsonBody(req);
+    const normalized = deps.courierOrchestrator.ingestWebhook(provider, req.headers, body);
+    if (!normalized.ok) {
+      err(
+        normalized.code === "UNAUTHORIZED_WEBHOOK" ? 401 : 422,
+        normalized.code,
+        `Courier webhook rejected for ${provider}: ${normalized.code}`,
+        false,
+      );
+      return true;
+    }
+    const parcelId = String(
+      body.parcel_id ??
+        deps.courierOrchestrator.getShipmentByAwb(normalized.awb_number)?.parcel_id ??
+        normalized.awb_number,
+    );
+    const ingested = deps.tracking.ingestEvent({
+      parcel_id: parcelId,
+      provider_event_key: normalized.checkpoint.provider_event_id,
+      status: normalized.checkpoint.status,
+      description: `${normalized.checkpoint.raw_message} (${normalized.checkpoint.location})`,
+      occurred_at: normalized.checkpoint.occurred_at,
+    });
+    json(
+      200,
+      {
+        provider,
+        awb_number: normalized.awb_number,
+        parcel_id: parcelId,
+        ingested: ingested.ok && !ingested.deduplicated,
+        deduplicated: ingested.ok ? ingested.deduplicated : false,
+      },
+      "private, no-store",
+    );
+    return true;
+  }
+
   return false;
 }

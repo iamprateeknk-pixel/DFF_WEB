@@ -784,3 +784,32 @@ paths:
       security: [{ staffSession: [] }]
       responses:
         "200": { description: Recovery batch dispatch results }
+  /v1/admin/couriers/rates:
+    post:
+      summary: Compare live/sandbox freight rates & ETAs across Blue Dart, Delhivery, Shiprocket, and Shipmozo
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Multi-courier rate comparison filtered by local DFF policy }
+  /v1/admin/parcels/{id}/sync-tracking:
+    post:
+      summary: Pull live tracking checkpoints from Blue Dart, Delhivery, Shiprocket, or Shipmozo into customer /track timeline
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Live tracking synced to branded timeline }
+  /v1/webhooks/couriers/{provider}:
+    post:
+      summary: Unified authenticated tracking webhook for bluedart, delhivery, shiprocket, and shipmozo
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [shiprocket, shipmozo, delhivery, bluedart]
+      responses:
+        "200": { description: Webhook tracking event normalized and ingested }
