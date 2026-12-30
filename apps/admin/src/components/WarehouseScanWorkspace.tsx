@@ -8,7 +8,7 @@ import {
   Truck,
 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
-import { adminFetch, type AdminStaffSession } from "../lib/admin-api";
+import { adminFetch, getAdminApiBaseUrl, type AdminStaffSession } from "../lib/admin-api";
 
 type Stage = "reserved" | "picked" | "packing" | "qc_passed" | "ready" | "handed_over";
 
@@ -356,13 +356,31 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
             5. Confirm Carrier Handover
           </button>
           {activeTask.awb_number && (
-            <button
-              type="button"
-              onClick={() => void handleSyncLiveTracking()}
-              style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, color: dffColors.brandNavy, fontWeight: 700, cursor: "pointer" }}
-            >
-              6. Sync Live Tracking
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void handleSyncLiveTracking()}
+                style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.brandNavy}`, backgroundColor: dffColors.ivory, color: dffColors.brandNavy, fontWeight: 700, cursor: "pointer" }}
+              >
+                6. Sync Live Tracking
+              </button>
+              <a
+                href={`${getAdminApiBaseUrl()}/v1/admin/parcels/${encodeURIComponent(activeTask.fulfillment_id)}/label?awb=${encodeURIComponent(activeTask.awb_number)}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ display: "inline-flex", alignItems: "center", minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, color: dffColors.brandNavy, fontSize: "0.8125rem", fontWeight: 600, textDecoration: "none" }}
+              >
+                Print 4×6 Label
+              </a>
+              <a
+                href={`${getAdminApiBaseUrl()}/v1/admin/parcels/${encodeURIComponent(activeTask.fulfillment_id)}/packing-slip?awb=${encodeURIComponent(activeTask.awb_number)}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ display: "inline-flex", alignItems: "center", minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, color: dffColors.brandNavy, fontSize: "0.8125rem", fontWeight: 600, textDecoration: "none" }}
+              >
+                Print Packing Slip
+              </a>
+            </>
           )}
         </div>
 

@@ -643,7 +643,21 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             cityState: typeof body.city_state === "string" ? body.city_state : undefined,
           });
         }
-        json(201, { attempt: resAttempt.attempt, order }, "private, no-store");
+        const rawKeyId = (process.env.RAZORPAY_KEY_ID ?? "").trim();
+        const isConfiguredKey =
+          rawKeyId.startsWith("rzp_") && !rawKeyId.includes("replace_me");
+        json(
+          201,
+          {
+            attempt: resAttempt.attempt,
+            order,
+            razorpay_checkout: {
+              key_id: isConfiguredKey ? rawKeyId : null,
+              mode: isConfiguredKey ? "razorpay_hosted" : "sandbox_modal",
+            },
+          },
+          "private, no-store",
+        );
         return;
       }
 
@@ -1134,6 +1148,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
 
       const handledExtended = await handleExtendedCommerceRoutes({
         req,
+        res,
         url,
         method,
         path,

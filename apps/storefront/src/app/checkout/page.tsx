@@ -446,10 +446,84 @@ export default function CheckoutPage() {
             razorpay_order_id: string | null;
           };
           order: { order_id: string; tracking_token: string } | null;
+          razorpay_checkout?: {
+            key_id: string | null;
+            mode: "razorpay_hosted" | "sandbox_modal";
+          };
         };
 
         if (paymentMethod === "prepaid" && data.attempt.razorpay_order_id) {
-          // Open Hosted Razorpay Sandbox Modal before confirming order (V1.3 Sec 08 — browser click alone is never authority!)
+          const rzpKey = data.razorpay_checkout?.key_id;
+          if (data.razorpay_checkout?.mode === "razorpay_hosted" && rzpKey) {
+            const loaded = await new Promise<boolean>((resolve) => {
+              if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
+                resolve(true);
+                return;
+              }
+              const s = document.createElement("script");
+              s.src = "https://checkout.razorpay.com/v1/checkout.js";
+              s.async = true;
+              s.onload = () => resolve(true);
+              s.onerror = () => resolve(false);
+              document.body.appendChild(s);
+            });
+
+            type RazorpayCtor = new (opts: Record<string, unknown>) => { open: () => void };
+            const Rzp = (window as unknown as { Razorpay?: RazorpayCtor }).Razorpay;
+            if (loaded && Rzp) {
+              const rzp = new Rzp({
+                key: rzpKey,
+                amount: data.attempt.amount_paise,
+                currency: "INR",
+                name: "Dry Fruit Farm",
+                description: "Chirasvi Retail Pvt. Ltd. — Order Payment",
+                order_id: data.attempt.razorpay_order_id,
+                prefill: {
+                  name: name.trim(),
+                  contact: phone.trim(),
+                },
+                theme: { color: "#020515" },
+                handler: async (resp: {
+                  razorpay_payment_id: string;
+                  razorpay_signature: string;
+                }) => {
+                  const verifyRes = await fetch(`${getApiBaseUrl()}/v1/payments/verify`, {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                      "x-dff-cart-owner": ownerId,
+                    },
+                    body: JSON.stringify({
+                      attempt_id: data.attempt.attempt_id,
+                      razorpay_payment_id: resp.razorpay_payment_id,
+                      razorpay_signature: resp.razorpay_signature,
+                      provider_captured_amount_paise: data.attempt.amount_paise,
+                      provider_currency: "INR",
+                    }),
+                  });
+                  if (!verifyRes.ok) {
+                    setSubmitError("Razorpay signature verification failed. Please contact support.");
+                    return;
+                  }
+                  const verified = (await verifyRes.json()) as {
+                    order: { order_id: string; tracking_token: string } | null;
+                  };
+                  persistConfirmedOrderAndClear({
+                    orderId: verified.order?.order_id ?? `DFF-RZP-${data.attempt.attempt_id.slice(0, 6).toUpperCase()}`,
+                    paymentMethod: "prepaid",
+                    paymentStatus: "Prepaid Verified (Razorpay Signature Confirmed)",
+                    totalPaise: data.attempt.amount_paise,
+                    etaRange: quote.etaRange,
+                    trackingToken: verified.order?.tracking_token ?? null,
+                  });
+                },
+              });
+              rzp.open();
+              return;
+            }
+          }
+
+          // Fallback to Hosted Razorpay Sandbox Modal when no live/test key is configured
           setPendingPrepaid({
             attemptId: data.attempt.attempt_id,
             razorpayOrderId: data.attempt.razorpay_order_id,

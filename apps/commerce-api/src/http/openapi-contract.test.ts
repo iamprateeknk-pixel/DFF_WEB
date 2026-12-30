@@ -84,6 +84,8 @@ const REQUIRED_OPENAPI_PATHS = [
   "/v1/admin/abandoned-carts/dispatch",
   "/v1/admin/couriers/rates",
   "/v1/admin/parcels/{id}/sync-tracking",
+  "/v1/admin/parcels/{id}/label",
+  "/v1/admin/parcels/{id}/packing-slip",
   "/v1/webhooks/couriers/{provider}",
 ] as const;
 

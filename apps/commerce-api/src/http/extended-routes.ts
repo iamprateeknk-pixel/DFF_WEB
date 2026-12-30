@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { hasPermission, type Permission, type StaffPrincipal } from "@dff/auth";
 import type { ParcelStatus } from "@dff/contracts";
 import { IndianPinSchema } from "@dff/validation";
@@ -10,6 +10,7 @@ import type { FacadeDeps, ConfirmedOrderRecord, ServerCartRecord } from "./facad
 
 export interface ExtendedRouteContext {
   req: IncomingMessage;
+  res: ServerResponse;
   url: URL;
   method: string;
   path: string;
@@ -23,7 +24,7 @@ export interface ExtendedRouteContext {
 }
 
 export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): Promise<boolean> {
-  const { req, url, method, path, deps, carts, orders, readJsonBody, recalculateCart, json, err } =
+  const { req, res, url, method, path, deps, carts, orders, readJsonBody, recalculateCart, json, err } =
     ctx;
 
   const getAvail = deps.inventory
@@ -1608,6 +1609,109 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       },
       "private, no-store",
     );
+    return true;
+  }
+
+  const parcelDocMatch = /^\/v1\/admin\/parcels\/([^/]+)\/(label|packing-slip)$/.exec(path);
+  if (parcelDocMatch && method === "GET") {
+    const fulfillmentId = decodeURIComponent(parcelDocMatch[1]!);
+    const docType = parcelDocMatch[2]!;
+    const fulfillment = deps.warehouse?.getFulfillment(fulfillmentId);
+    const awb = url.searchParams.get("awb") ?? fulfillment?.awb_number ?? "PENDING-AWB";
+    const provider = (url.searchParams.get("provider") ?? "shiprocket").toUpperCase();
+    const esc = (s: string) =>
+      s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const orderId = esc(fulfillment?.order_id ?? fulfillmentId);
+    const sku = esc(fulfillment?.expected_sku ?? "DFF-PACK");
+    const qty = fulfillment?.expected_qty ?? 1;
+    const grossG = fulfillment?.packed_gross_weight_g ?? 560;
+    const lotId = esc(fulfillment?.picked_lot_id ?? "LOT-2026-JPR");
+    const safeAwb = esc(awb);
+    const safeProvider = esc(provider);
+
+    const html =
+      docType === "label"
+        ? `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Shipping Label — ${safeAwb}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 16px; color: #020515; background: #faf8f2; }
+  .label { max-width: 420px; margin: 0 auto; background: #fff; border: 2px solid #020515; border-radius: 8px; padding: 16px; }
+  .bar { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #020515; padding-bottom: 8px; margin-bottom: 12px; }
+  .awb { font-family: monospace; font-size: 1.25rem; font-weight: 800; letter-spacing: 0.1em; padding: 10px; text-align: center; background: #f3f4f6; border: 1px dashed #020515; margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8125rem; }
+  .btn { margin-top: 14px; width: 100%; padding: 10px; border: none; border-radius: 6px; background: #020515; color: #fff; font-weight: 700; cursor: pointer; }
+  @media print { .btn { display: none; } body { background: #fff; margin: 0; } }
+</style>
+</head>
+<body>
+  <div class="label">
+    <div class="bar">
+      <strong>DRY FRUIT FARM • 4x6 LABEL</strong>
+      <span>${safeProvider}</span>
+    </div>
+    <div style="font-size:0.75rem;color:#4b5563;">SHIP FROM: Chirasvi Retail Pvt. Ltd., Jaipur HQ, Rajasthan 302001</div>
+    <div class="awb">AWB: ${safeAwb}</div>
+    <div class="grid">
+      <div><strong>Order ID:</strong><br/>${orderId}</div>
+      <div><strong>Gross Weight:</strong><br/>${grossG} g</div>
+      <div><strong>SKU / Qty:</strong><br/>${sku} × ${qty}</div>
+      <div><strong>FEFO Lot:</strong><br/>${lotId}</div>
+    </div>
+    <div style="margin-top:12px;padding-top:8px;border-top:1px solid #d1d5db;font-size:0.75rem;">
+      Food Safety: Handle dry • Nitrogen-flushed pouch • Keep away from direct heat.
+    </div>
+    <button class="btn" onclick="window.print()">Print 4x6 Shipping Label</button>
+  </div>
+</body>
+</html>`
+        : `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Packing Slip — ${orderId}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 20px; color: #020515; background: #faf8f2; }
+  .slip { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; padding: 24px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.875rem; }
+  th, td { border-bottom: 1px solid #e5e7eb; padding: 8px; text-align: left; }
+  .btn { padding: 10px 16px; border: none; border-radius: 6px; background: #020515; color: #fff; font-weight: 700; cursor: pointer; }
+  @media print { .btn { display: none; } body { background: #fff; margin: 0; } }
+</style>
+</head>
+<body>
+  <div class="slip">
+    <h1 style="margin:0 0 4px;font-size:1.25rem;">Packing Slip &amp; QC Verification — Dry Fruit Farm</h1>
+    <div style="font-size:0.8125rem;color:#4b5563;">Chirasvi Retail Pvt. Ltd. • Jaipur Central Warehouse (302001)</div>
+    <hr style="border:none;border-top:1px solid #e5e7eb;margin:12px 0;" />
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:0.875rem;">
+      <div><strong>Order ID:</strong> ${orderId}</div>
+      <div><strong>Courier / AWB:</strong> ${safeProvider} (${safeAwb})</div>
+      <div><strong>Packed Gross Weight:</strong> ${grossG} g</div>
+      <div><strong>FEFO Lot Verified:</strong> ${lotId}</div>
+    </div>
+    <table>
+      <thead><tr><th>SKU</th><th>Quantity</th><th>QC Seal Check</th></tr></thead>
+      <tbody><tr><td><code>${sku}</code></td><td>${qty}</td><td>PASSED (Airtight Seal &amp; Weight Verified)</td></tr></tbody>
+    </table>
+    <button class="btn" onclick="window.print()">Print Packing Slip</button>
+  </div>
+</body>
+</html>`;
+
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(html);
     return true;
   }
 

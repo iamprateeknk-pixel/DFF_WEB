@@ -813,3 +813,23 @@ paths:
             enum: [shiprocket, shipmozo, delhivery, bluedart]
       responses:
         "200": { description: Webhook tracking event normalized and ingested }
+  /v1/admin/parcels/{id}/label:
+    get:
+      summary: Render printable 4x6 thermal shipping label for assigned courier AWB
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Printable 4x6 shipping label HTML }
+  /v1/admin/parcels/{id}/packing-slip:
+    get:
+      summary: Render printable warehouse packing slip & FEFO QC checklist
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Printable packing slip HTML }
