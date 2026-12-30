@@ -21,6 +21,7 @@ import type { CheckoutQuoteDto, ServiceabilityStatus } from "@dff/contracts";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { CUSTOMER_SESSION_KEY, useCart } from "@/components/CartContext";
 import { getApiBaseUrl } from "@/lib/collections";
+import { lookupIndianPinLocation } from "@/lib/trust-helpers";
 
 interface QuoteView {
   quoteId: string;
@@ -933,7 +934,17 @@ export default function CheckoutPage() {
                       6-Digit PIN Code
                       <input
                         value={pinCode}
-                        onChange={(e) => setPinCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        onChange={(e) => {
+                          const nextPin = e.target.value.replace(/\D/g, "").slice(0, 6);
+                          setPinCode(nextPin);
+                          if (nextPin.length === 6) {
+                            const loc = lookupIndianPinLocation(nextPin);
+                            if (loc) {
+                              setCity(loc.city);
+                              setStateName(loc.state);
+                            }
+                          }
+                        }}
                         placeholder="302001"
                         inputMode="numeric"
                         style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1.5px solid ${dffColors.brandNavy}` }}
@@ -1104,7 +1115,7 @@ export default function CheckoutPage() {
                 </div>
               </section>
 
-              {/* 3. Payment Method */}
+              {/* 3. Payment Method (Razorpay UPI-First) */}
               <section
                 style={{
                   backgroundColor: dffColors.white,
@@ -1113,14 +1124,19 @@ export default function CheckoutPage() {
                   padding: "20px",
                 }}
               >
-                <h2 style={{ margin: "0 0 12px", fontSize: "1.0625rem" }}>3. Payment Method</h2>
-                <div style={{ display: "flex", gap: "10px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+                  <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>3. Payment Method</h2>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "0.75rem", fontWeight: 700, color: dffColors.sage }}>
+                    <ShieldCheck size={14} /> Powered by Razorpay (256-bit PCI-DSS)
+                  </span>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
                   <button
                     type="button"
                     onClick={() => setPaymentMethod("prepaid")}
                     style={{
-                      flex: 1,
-                      minHeight: "44px",
+                      minHeight: "56px",
+                      padding: "10px 12px",
                       borderRadius: "6px",
                       border:
                         paymentMethod === "prepaid"
@@ -1128,19 +1144,29 @@ export default function CheckoutPage() {
                           : `1px solid ${dffColors.border}`,
                       backgroundColor:
                         paymentMethod === "prepaid" ? dffColors.champagne : dffColors.white,
-                      fontWeight: 600,
+                      textAlign: "left",
                       cursor: "pointer",
                     }}
                   >
-                    Razorpay (UPI / Card / NetBanking)
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                      <strong style={{ fontSize: "0.875rem", color: dffColors.brandNavy }}>
+                        Razorpay UPI / Cards
+                      </strong>
+                      <span style={{ fontSize: "0.6875rem", fontWeight: 700, padding: "2px 6px", borderRadius: "999px", backgroundColor: "#EEF5EF", color: dffColors.sage }}>
+                        Save ₹40 • Fastest
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.75rem", color: dffColors.mutedText, marginTop: "3px" }}>
+                      GPay • PhonePe • Paytm • BHIM • RuPay / Cards
+                    </div>
                   </button>
                   <button
                     type="button"
                     disabled={quote?.status === "serviceable" && !quote.codAllowed}
                     onClick={() => setPaymentMethod("cod")}
                     style={{
-                      flex: 1,
-                      minHeight: "44px",
+                      minHeight: "56px",
+                      padding: "10px 12px",
                       borderRadius: "6px",
                       border:
                         paymentMethod === "cod"
@@ -1148,16 +1174,81 @@ export default function CheckoutPage() {
                           : `1px solid ${dffColors.border}`,
                       backgroundColor:
                         paymentMethod === "cod" ? dffColors.champagne : dffColors.white,
-                      fontWeight: 600,
+                      textAlign: "left",
                       cursor:
                         quote?.status === "serviceable" && !quote.codAllowed
                           ? "not-allowed"
                           : "pointer",
+                      opacity: quote?.status === "serviceable" && !quote.codAllowed ? 0.55 : 1,
                     }}
                   >
-                    Cash on Delivery (+₹40)
+                    <div style={{ fontWeight: 700, fontSize: "0.875rem", color: dffColors.brandNavy }}>
+                      Cash on Delivery (+₹40)
+                    </div>
+                    <div style={{ fontSize: "0.75rem", color: dffColors.mutedText, marginTop: "3px" }}>
+                      Pay cash or UPI at doorstep upon delivery
+                    </div>
                   </button>
                 </div>
+
+                {/* UPI App Trust Pills */}
+                {paymentMethod === "prepaid" ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "12px", alignItems: "center" }}>
+                    {["Google Pay", "PhonePe", "Paytm", "BHIM UPI", "Visa / Mastercard / RuPay", "NetBanking"].map((badge) => (
+                      <span
+                        key={badge}
+                        style={{
+                          fontSize: "0.7rem",
+                          fontWeight: 600,
+                          padding: "4px 8px",
+                          borderRadius: "4px",
+                          backgroundColor: dffColors.ivory,
+                          border: `1px solid ${dffColors.border}`,
+                          color: dffColors.brandNavy,
+                        }}
+                      >
+                        {badge}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      marginTop: "12px",
+                      padding: "10px 12px",
+                      borderRadius: "6px",
+                      backgroundColor: "#EEF5EF",
+                      border: `1px solid ${dffColors.sage}`,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: "8px",
+                      fontSize: "0.8125rem",
+                    }}
+                  >
+                    <span>
+                      <strong>Tip:</strong> Pay via Razorpay UPI to save the <strong>₹40 COD fee</strong> &amp; get priority Jaipur dispatch.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMethod("prepaid")}
+                      style={{
+                        minHeight: "32px",
+                        padding: "0 10px",
+                        borderRadius: "6px",
+                        border: "none",
+                        backgroundColor: dffColors.sage,
+                        color: dffColors.white,
+                        fontWeight: 700,
+                        fontSize: "0.75rem",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Switch to UPI &amp; Save ₹40
+                    </button>
+                  </div>
+                )}
               </section>
             </div>
 
@@ -1267,8 +1358,26 @@ export default function CheckoutPage() {
                       ? "Payment Blocked Until Address Verified"
                       : paymentMethod === "cod"
                         ? `Confirm COD Order (${formatPaiseToInr(finalTotalPaise)})`
-                        : `Proceed to Razorpay (${formatPaiseToInr(finalTotalPaise)})`}
+                        : `Pay via Razorpay UPI / Card (${formatPaiseToInr(finalTotalPaise)})`}
               </button>
+
+              {/* 1-Line Freshness Promise & Physical Store Assurance below Pay Button */}
+              <div
+                style={{
+                  marginTop: "12px",
+                  padding: "10px 12px",
+                  borderRadius: "6px",
+                  backgroundColor: dffColors.ivory,
+                  border: `1px solid ${dffColors.border}`,
+                  fontSize: "0.75rem",
+                  color: dffColors.mutedText,
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong style={{ color: dffColors.brandNavy }}>Freshness Promise:</strong>{" "}
+                48-hr replacement on damaged seals • GST invoice included • Backed by 6 retail
+                stores of Chirasvi Retail Pvt. Ltd. (Jaipur &amp; Jodhpur).
+              </div>
             </aside>
           </div>
         )}

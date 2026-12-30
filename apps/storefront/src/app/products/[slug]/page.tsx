@@ -2,15 +2,20 @@
 
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Heart,
+  MessageCircle,
   Minus,
   Plus,
   ShieldCheck,
   Star,
+  Store,
+  Zap,
 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
@@ -53,6 +58,7 @@ export default function ProductDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = use(params);
+  const router = useRouter();
   const [product, setProduct] = useState<StorefrontProduct | undefined>(() =>
     findProductBySlug(slug),
   );
@@ -370,7 +376,45 @@ export default function ProductDetailPage({
                 {savedInWishlist ? "Saved" : "Save"}
               </button>
             </div>
-            <h1 style={{ margin: "0 0 10px", fontSize: "1.625rem" }}>{product.name}</h1>
+            <h1 style={{ margin: "0 0 8px", fontSize: "1.625rem" }}>{product.name}</h1>
+
+            {/* Verified Buyer Review & FSSAI Trust Pill */}
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginBottom: "12px", fontSize: "0.75rem" }}>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: "#EEF5EF",
+                  color: dffColors.sage,
+                  fontWeight: 700,
+                }}
+              >
+                <Star size={12} fill={dffColors.sage} />
+                {reviews.length > 0
+                  ? `${(reviews.reduce((s, r) => s + r.rating, 0) / reviews.length).toFixed(1)} / 5 (${reviews.length} Verified)`
+                  : "Verified DFF Buyers Only"}
+              </span>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: dffColors.ivory,
+                  border: `1px solid ${dffColors.border}`,
+                  color: dffColors.brandNavy,
+                  fontWeight: 600,
+                }}
+              >
+                <ShieldCheck size={12} color={dffColors.brandGold} />
+                FSSAI Verified • Zero Mineral Oil
+              </span>
+            </div>
+
             <p style={{ margin: "0 0 18px", color: dffColors.mutedText }}>
               {product.shortDescription}
             </p>
@@ -406,7 +450,7 @@ export default function ProductDetailPage({
               </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "18px", flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: "12px", marginBottom: "16px", flexWrap: "wrap" }}>
               <span style={{ fontSize: "1.75rem", fontWeight: 700 }}>
                 {formatPaiseToInr(variant.pricePaise)}
               </span>
@@ -441,31 +485,55 @@ export default function ProductDetailPage({
                 Currently Out of Stock
               </button>
             ) : qtyInCart === 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  updateQuantity(lineTemplate, 1);
-                  openDrawer();
-                }}
-                style={{
-                  width: "100%",
-                  minHeight: "48px",
-                  borderRadius: "6px",
-                  border: "none",
-                  backgroundColor: dffColors.brandNavy,
-                  color: dffColors.white,
-                  fontWeight: 700,
-                  fontSize: "1rem",
-                  cursor: "pointer",
-                }}
-              >
-                Add {variant.label} to Cart
-              </button>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateQuantity(lineTemplate, 1);
+                    openDrawer();
+                  }}
+                  style={{
+                    minHeight: "48px",
+                    borderRadius: "6px",
+                    border: `2px solid ${dffColors.brandNavy}`,
+                    backgroundColor: dffColors.white,
+                    color: dffColors.brandNavy,
+                    fontWeight: 700,
+                    fontSize: "0.9375rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  Add {variant.label} to Cart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateQuantity(lineTemplate, 1);
+                    router.push("/checkout");
+                  }}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "6px",
+                    minHeight: "48px",
+                    borderRadius: "6px",
+                    border: "none",
+                    backgroundColor: dffColors.brandNavy,
+                    color: dffColors.white,
+                    fontWeight: 700,
+                    fontSize: "0.9375rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  <Zap size={16} color={dffColors.brandGold} /> Buy Now
+                </button>
+              </div>
             ) : (
-              <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+              <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
                 <div
                   style={{
-                    flex: 1,
+                    flex: "1 1 160px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -495,24 +563,127 @@ export default function ProductDetailPage({
                 </div>
                 <button
                   type="button"
-                  onClick={openDrawer}
+                  onClick={() => router.push("/checkout")}
                   style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
                     minHeight: "48px",
                     padding: "0 18px",
                     borderRadius: "6px",
                     border: "none",
-                    backgroundColor: dffColors.brandGold,
+                    backgroundColor: dffColors.brandNavy,
+                    color: dffColors.white,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  <Zap size={16} color={dffColors.brandGold} /> Checkout Now
+                </button>
+                <button
+                  type="button"
+                  onClick={openDrawer}
+                  style={{
+                    minHeight: "48px",
+                    padding: "0 14px",
+                    borderRadius: "6px",
+                    border: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.champagne,
                     color: dffColors.brandNavy,
                     fontWeight: 700,
                     cursor: "pointer",
                   }}
                 >
-                  View Cart
+                  Cart
                 </button>
               </div>
             )}
 
-            <p style={{ margin: "12px 0 0", fontSize: "0.8125rem", color: dffColors.mutedText }}>
+            {/* 1-Line Freshness & 48-Hr Replacement Guarantee right below CTA */}
+            <div
+              style={{
+                marginTop: "14px",
+                padding: "10px 12px",
+                borderRadius: "6px",
+                backgroundColor: "#EEF5EF",
+                border: `1px solid ${dffColors.sage}`,
+                fontSize: "0.8125rem",
+                color: dffColors.deepNavy,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: "8px",
+              }}
+            >
+              <CheckCircle2 size={16} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
+              <span>
+                <strong>Freshness Promise:</strong> Damaged seal or quality concern?{" "}
+                <strong>48-hour hassle-free replacement</strong> from Chirasvi Retail Pvt. Ltd.,
+                Jaipur.
+              </span>
+            </div>
+
+            {/* Batch, Origin & Zero-Adulteration Proof Strip */}
+            <div
+              style={{
+                marginTop: "12px",
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
+                gap: "8px",
+                fontSize: "0.75rem",
+              }}
+            >
+              {[
+                { title: "Unbleached & Pure", desc: "Zero mineral oil or artificial gloss" },
+                { title: "Nitrogen-Flushed", desc: "Airtight pouch locks natural crunch" },
+                { title: "Razorpay UPI & COD", desc: "GPay, PhonePe, Paytm, Cards & COD" },
+              ].map((item) => (
+                <div
+                  key={item.title}
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: "6px",
+                    backgroundColor: dffColors.ivory,
+                    border: `1px solid ${dffColors.border}`,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: dffColors.brandNavy }}>{item.title}</div>
+                  <div style={{ color: dffColors.mutedText, marginTop: "2px" }}>{item.desc}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Real Physical Store + Direct WhatsApp Support Strip */}
+            <div
+              style={{
+                marginTop: "12px",
+                paddingTop: "12px",
+                borderTop: `1px solid ${dffColors.border}`,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "8px",
+                fontSize: "0.75rem",
+                color: dffColors.mutedText,
+              }}
+            >
+              <Link
+                href="/stores"
+                style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: dffColors.brandNavy, fontWeight: 600 }}
+              >
+                <Store size={14} color={dffColors.brandGold} />
+                6 Physical Stores in Jaipur &amp; Jodhpur
+              </Link>
+              <Link
+                href="/account"
+                style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: dffColors.sage, fontWeight: 600 }}
+              >
+                <MessageCircle size={14} />
+                Need help? Jaipur Support Desk
+              </Link>
+            </div>
+
+            <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: dffColors.mutedText }}>
               Delivery serviceability, ETA, and exact shipping fees are checked automatically at
               checkout — no PIN entry needed here.
             </p>
@@ -730,6 +901,87 @@ export default function ProductDetailPage({
           </div>
         </section>
       </main>
+
+      {/* Sticky Bottom Express Buy Bar (Mobile & Scrolling Thumb-Zone) */}
+      {!isOutOfStock && (
+        <div
+          style={{
+            position: "sticky",
+            bottom: 0,
+            zIndex: 25,
+            backgroundColor: dffColors.white,
+            borderTop: `1px solid ${dffColors.border}`,
+            boxShadow: "0 -6px 20px rgba(2, 5, 21, 0.08)",
+            padding: "10px 20px",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: "1160px",
+              margin: "0 auto",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: "0.9375rem", color: dffColors.brandNavy }}>
+                {product.name} ({variant.label})
+              </div>
+              <div style={{ fontSize: "0.8125rem", color: dffColors.sage, fontWeight: 600 }}>
+                {formatPaiseToInr(variant.pricePaise)} • {formatPaiseToInr(per100gPaise)} / 100g • Razorpay UPI &amp; COD
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  updateQuantity(lineTemplate, qtyInCart > 0 ? qtyInCart + 1 : 1);
+                  openDrawer();
+                }}
+                style={{
+                  minHeight: "42px",
+                  padding: "0 14px",
+                  borderRadius: "6px",
+                  border: `1.5px solid ${dffColors.brandNavy}`,
+                  backgroundColor: dffColors.white,
+                  color: dffColors.brandNavy,
+                  fontWeight: 700,
+                  fontSize: "0.875rem",
+                  cursor: "pointer",
+                }}
+              >
+                {qtyInCart > 0 ? `In Cart (${qtyInCart}) +` : "Add to Cart"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (qtyInCart === 0) updateQuantity(lineTemplate, 1);
+                  router.push("/checkout");
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  minHeight: "42px",
+                  padding: "0 16px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: dffColors.brandNavy,
+                  color: dffColors.white,
+                  fontWeight: 700,
+                  fontSize: "0.875rem",
+                  cursor: "pointer",
+                }}
+              >
+                <Zap size={14} color={dffColors.brandGold} /> Buy Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </StorefrontShell>
   );
 }

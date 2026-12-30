@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
+import { computeFreeShippingProgress } from "@/lib/trust-helpers";
 import { useCart } from "./CartContext";
 
 interface StorefrontShellProps {
@@ -597,32 +598,59 @@ export function StorefrontShell({
               )}
             </div>
 
-            {cart.lines.length > 0 && (
-              <div
-                style={{
-                  padding: "16px 20px",
-                  borderTop: `1px solid ${dffColors.border}`,
-                  backgroundColor: dffColors.ivory,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.875rem", marginBottom: "4px" }}>
-                  <span>MRP Savings</span>
-                  <span style={{ color: dffColors.sage, fontWeight: 600 }}>
-                    –{formatPaiseToInr(totals.mrpSavingsPaise)}
-                  </span>
-                </div>
-                {totals.couponDiscountPaise > 0 && (
+            {cart.lines.length > 0 && (() => {
+              const freeShip = computeFreeShippingProgress(totals.subtotalPaise);
+              return (
+                <div
+                  style={{
+                    padding: "16px 20px",
+                    borderTop: `1px solid ${dffColors.border}`,
+                    backgroundColor: dffColors.ivory,
+                  }}
+                >
+                  {/* Free-Shipping Progress Bar */}
+                  <div style={{ marginBottom: "12px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", fontWeight: 600, marginBottom: "5px", color: freeShip.unlocked ? dffColors.sage : dffColors.brandNavy }}>
+                      <span>
+                        {freeShip.unlocked || totals.freeShippingCoupon
+                          ? "FREE Shipping Unlocked!"
+                          : `Add ${formatPaiseToInr(freeShip.remainingPaise)} more for FREE Delivery`}
+                      </span>
+                      <span>{totals.freeShippingCoupon ? "100%" : `${freeShip.percent}%`}</span>
+                    </div>
+                    <div style={{ height: "6px", borderRadius: "999px", backgroundColor: dffColors.border, overflow: "hidden" }}>
+                      <div
+                        style={{
+                          width: `${totals.freeShippingCoupon ? 100 : freeShip.percent}%`,
+                          height: "100%",
+                          backgroundColor: freeShip.unlocked || totals.freeShippingCoupon ? dffColors.sage : dffColors.brandGold,
+                          transition: "width 0.25s ease",
+                        }}
+                      />
+                    </div>
+                  </div>
+
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.875rem", marginBottom: "4px" }}>
-                    <span>Coupon ({cart.couponCode})</span>
+                    <span>MRP Savings</span>
                     <span style={{ color: dffColors.sage, fontWeight: 600 }}>
-                      –{formatPaiseToInr(totals.couponDiscountPaise)}
+                      –{formatPaiseToInr(totals.mrpSavingsPaise)}
                     </span>
                   </div>
-                )}
-                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "1.0625rem", margin: "8px 0" }}>
-                  <span>Estimated Total</span>
-                  <span>{formatPaiseToInr(totals.estimatedTotalPaise)}</span>
-                </div>
+                  {totals.couponDiscountPaise > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.875rem", marginBottom: "4px" }}>
+                      <span>Coupon ({cart.couponCode})</span>
+                      <span style={{ color: dffColors.sage, fontWeight: 600 }}>
+                        –{formatPaiseToInr(totals.couponDiscountPaise)}
+                      </span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "1.0625rem", margin: "8px 0" }}>
+                    <span>Estimated Total</span>
+                    <span>{formatPaiseToInr(totals.estimatedTotalPaise)}</span>
+                  </div>
+                  <p style={{ margin: "0 0 10px", fontSize: "0.75rem", color: dffColors.mutedText }}>
+                    Razorpay UPI (GPay / PhonePe / Paytm), Cards &amp; COD • 48-hr freshness replacement promise.
+                  </p>
                 <p style={{ fontSize: "0.75rem", color: dffColors.mutedText, margin: "0 0 12px" }}>
                   Shipping fee &amp; delivery ETA are verified automatically when you enter your
                   address at checkout.
@@ -645,7 +673,8 @@ export function StorefrontShell({
                   Proceed to Checkout
                 </Link>
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

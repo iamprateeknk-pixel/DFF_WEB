@@ -7,6 +7,7 @@ import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
+import { computeFreeShippingProgress } from "@/lib/trust-helpers";
 
 const SUGGESTED_COUPONS = [
   { code: "WELCOME10", label: "10% off ₹500+ (up to ₹250)", minPaise: 50000 },
@@ -218,6 +219,33 @@ export default function CartPage() {
               </div>
               {couponError && <p style={{ color: "#B91C1C", fontSize: "0.8125rem", margin: "0 0 10px" }}>{couponError}</p>}
 
+              {/* Free-Shipping Progress Bar */}
+              {(() => {
+                const freeShip = computeFreeShippingProgress(totals.subtotalPaise);
+                return (
+                  <div style={{ marginBottom: "14px", padding: "10px 12px", borderRadius: "6px", backgroundColor: freeShip.unlocked || totals.freeShippingCoupon ? "#EEF5EF" : dffColors.ivory, border: `1px solid ${freeShip.unlocked || totals.freeShippingCoupon ? dffColors.sage : dffColors.border}` }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", fontWeight: 700, marginBottom: "5px", color: freeShip.unlocked || totals.freeShippingCoupon ? dffColors.sage : dffColors.brandNavy }}>
+                      <span>
+                        {freeShip.unlocked || totals.freeShippingCoupon
+                          ? "FREE Shipping Unlocked on your order!"
+                          : `Add ${formatPaiseToInr(freeShip.remainingPaise)} more for FREE Delivery`}
+                      </span>
+                      <span>{totals.freeShippingCoupon ? "100%" : `${freeShip.percent}%`}</span>
+                    </div>
+                    <div style={{ height: "6px", borderRadius: "999px", backgroundColor: dffColors.border, overflow: "hidden" }}>
+                      <div
+                        style={{
+                          width: `${totals.freeShippingCoupon ? 100 : freeShip.percent}%`,
+                          height: "100%",
+                          backgroundColor: freeShip.unlocked || totals.freeShippingCoupon ? dffColors.sage : dffColors.brandGold,
+                          transition: "width 0.25s ease",
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.875rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span>Subtotal</span>
@@ -261,6 +289,9 @@ export default function CartPage() {
               >
                 Proceed to Checkout
               </Link>
+              <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: dffColors.mutedText, textAlign: "center" }}>
+                Secured by Razorpay (GPay, PhonePe, Paytm, Cards) &amp; COD • 48-hr freshness replacement guarantee.
+              </p>
             </aside>
           </div>
         )}
