@@ -90,6 +90,28 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   }, [wishlistVariantIds, hydrated]);
 
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as CartState;
+          if (parsed && Array.isArray(parsed.lines)) setCart(parsed);
+        } catch {
+          // Ignore malformed storage payload
+        }
+      } else if (e.key === WISHLIST_KEY && e.newValue) {
+        try {
+          const parsedWish = JSON.parse(e.newValue) as string[];
+          if (Array.isArray(parsedWish)) setWishlistVariantIds(parsedWish);
+        } catch {
+          // Ignore malformed storage payload
+        }
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const updateQuantity = useCallback(
     (line: Omit<CartLine, "quantity">, nextQty: number) => {
       setCart((prev) => setVariantQuantity(prev, line, nextQty));

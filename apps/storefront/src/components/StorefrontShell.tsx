@@ -583,9 +583,31 @@ export function StorefrontShell({
                       </button>
                     </div>
                     {cart.couponCode && (
-                      <div style={{ marginTop: "6px", fontSize: "0.8125rem", color: dffColors.sage }}>
-                        Applied: <strong>{cart.couponCode}</strong> (–
-                        {formatPaiseToInr(totals.couponDiscountPaise)})
+                      <div style={{ marginTop: "6px", fontSize: "0.8125rem", color: dffColors.sage, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <span>
+                          Applied: <strong>{cart.couponCode}</strong>{" "}
+                          {totals.freeShippingCoupon
+                            ? "(Free Delivery)"
+                            : `(–${formatPaiseToInr(totals.couponDiscountPaise)})`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyCoupon("");
+                            setCouponInput("");
+                          }}
+                          style={{
+                            border: "none",
+                            background: "transparent",
+                            color: "#B91C1C",
+                            fontSize: "0.75rem",
+                            fontWeight: 600,
+                            textDecoration: "underline",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Remove
+                        </button>
                       </div>
                     )}
                     {couponError && (

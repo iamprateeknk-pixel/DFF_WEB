@@ -21,7 +21,7 @@ import type { CheckoutQuoteDto, ServiceabilityStatus } from "@dff/contracts";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { CUSTOMER_SESSION_KEY, useCart } from "@/components/CartContext";
 import { getApiBaseUrl } from "@/lib/collections";
-import { lookupIndianPinLocation } from "@/lib/trust-helpers";
+import { computeFreeShippingProgress, lookupIndianPinLocation } from "@/lib/trust-helpers";
 
 interface QuoteView {
   quoteId: string;
@@ -1023,22 +1023,64 @@ export default function CheckoutPage() {
                   {!checkingQuote && quote?.status === "serviceable" && (
                     <div
                       style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        gap: "10px",
-                        padding: "12px",
-                        borderRadius: "6px",
+                        padding: "14px",
+                        borderRadius: "8px",
                         backgroundColor: "#EEF5EF",
                         border: `1px solid ${dffColors.sage}`,
-                        fontSize: "0.875rem",
+                        fontSize: "0.8125rem",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
                       }}
                     >
-                      <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
-                      <div>
-                        <strong>{quote.message}</strong>
-                        <div style={{ color: dffColors.deepNavy, marginTop: "2px" }}>
-                          Estimated Delivery: {quote.etaRange} • Policy v{quote.policyVersion} •{" "}
-                          {quote.codAllowed ? "Prepaid & COD eligible" : "Prepaid only"}
+                      <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
+                        <CheckCircle2 size={18} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
+                        <div style={{ flex: 1 }}>
+                          <strong style={{ fontSize: "0.875rem", color: dffColors.brandNavy }}>
+                            {quote.message}
+                          </strong>
+                          <div style={{ color: dffColors.deepNavy, marginTop: "4px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "6px" }}>
+                            <span>
+                              <strong>Dispatch Hub:</strong> Jaipur HQ (302001) → {city || "Your City"} ({pinCode})
+                            </span>
+                            <span>
+                              <strong>Estimated Delivery:</strong> {quote.etaRange}
+                            </span>
+                            <span>
+                              <strong>Shipping Fee:</strong>{" "}
+                              {quote.shippingPaise === 0 ? "FREE" : formatPaiseToInr(quote.shippingPaise)} ({totals.grossWeightG}g parcel)
+                            </span>
+                            <span>
+                              <strong>Payment Eligibility:</strong>{" "}
+                              {quote.codAllowed ? "Razorpay UPI/Card & COD" : "Prepaid Only (Razorpay UPI/Card)"} • Policy v{quote.policyVersion}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 3-Step Transparent Dispatch Timeline */}
+                      <div
+                        style={{
+                          borderTop: `1px solid rgba(46, 107, 74, 0.25)`,
+                          paddingTop: "8px",
+                          display: "grid",
+                          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                          gap: "8px",
+                          fontSize: "0.75rem",
+                          color: dffColors.deepNavy,
+                        }}
+                      >
+                        <div>
+                          <strong>1. Fresh Pack &amp; QC</strong>
+                          <div style={{ color: dffColors.mutedText }}>Weight &amp; seal verified in Jaipur</div>
+                        </div>
+                        <div>
+                          <strong>2. Courier Handover</strong>
+                          <div style={{ color: dffColors.mutedText }}>Assigned to enabled DFF courier</div>
+                        </div>
+                        <div>
+                          <strong>3. Live Branded Track</strong>
+                          <div style={{ color: dffColors.mutedText }}>SMS / WhatsApp link with IST ETA</div>
                         </div>
                       </div>
                     </div>
@@ -1261,9 +1303,42 @@ export default function CheckoutPage() {
                 padding: "20px",
               }}
             >
-              <h2 style={{ margin: "0 0 14px", fontSize: "1.0625rem" }}>
-                Order Summary ({totals.itemCount} items • {totals.grossWeightG}g gross)
-              </h2>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "8px", marginBottom: "14px" }}>
+                <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>
+                  Order Summary ({totals.itemCount} items • {totals.grossWeightG}g gross)
+                </h2>
+                <Link
+                  href="/cart"
+                  style={{ fontSize: "0.75rem", fontWeight: 600, color: dffColors.brandNavy, textDecoration: "underline", flexShrink: 0 }}
+                >
+                  Edit Cart
+                </Link>
+              </div>
+
+              {(() => {
+                const freeShip = computeFreeShippingProgress(totals.subtotalPaise);
+                if (freeShip.unlocked || totals.freeShippingCoupon) return null;
+                return (
+                  <div
+                    style={{
+                      marginBottom: "12px",
+                      padding: "8px 10px",
+                      borderRadius: "6px",
+                      backgroundColor: dffColors.ivory,
+                      border: `1px solid ${dffColors.border}`,
+                      fontSize: "0.75rem",
+                      color: dffColors.brandNavy,
+                    }}
+                  >
+                    Add <strong>{formatPaiseToInr(freeShip.remainingPaise)}</strong> more (or apply{" "}
+                    <code>FREESHIP</code> in{" "}
+                    <Link href="/cart" style={{ textDecoration: "underline", fontWeight: 700 }}>
+                      Cart
+                    </Link>
+                    ) for <strong>FREE Shipping</strong>.
+                  </div>
+                );
+              })()}
 
               <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.875rem", marginBottom: "16px" }}>
                 {cart.lines.map((line) => (

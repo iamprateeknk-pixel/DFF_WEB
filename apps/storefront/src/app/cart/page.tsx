@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Heart, Minus, Plus, Tag, Trash2 } from "lucide-react";
+import { Heart, Minus, Plus, Sparkles, Tag, Trash2 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
+import { SYNTHETIC_PRODUCTS } from "@/lib/catalogue";
 import { computeFreeShippingProgress } from "@/lib/trust-helpers";
 
 const SUGGESTED_COUPONS = [
@@ -27,10 +28,25 @@ export default function CartPage() {
   } = useCart();
   const [couponInput, setCouponInput] = useState("");
 
+  const inCartVariantIds = new Set(cart.lines.map((l) => l.variantId));
+  const pairedSuggestions = SYNTHETIC_PRODUCTS.flatMap((p) =>
+    p.variants
+      .filter((v) => v.availableQty > 0 && !inCartVariantIds.has(v.id))
+      .slice(0, 1)
+      .map((v) => ({ product: p, variant: v })),
+  ).slice(0, 3);
+
   return (
     <StorefrontShell>
       <main style={{ maxWidth: "1120px", margin: "0 auto", padding: "24px 20px" }}>
-        <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Your Cart ({totals.itemCount})</h1>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
+          <h1 style={{ margin: 0, fontSize: "1.625rem" }}>Your Cart ({totals.itemCount})</h1>
+          {totals.grossWeightG > 0 && (
+            <span style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
+              Parcel Gross Weight: <strong>{totals.grossWeightG} g</strong>
+            </span>
+          )}
+        </div>
         <p style={{ margin: "0 0 24px", fontSize: "0.875rem", color: dffColors.mutedText }}>
           No PIN code required here. Delivery serviceability, ETA, and exact shipping fees verify
           automatically at checkout (T01).
@@ -68,6 +84,8 @@ export default function CartPage() {
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               {cart.lines.map((line) => {
                 const wishlisted = isWishlisted(line.variantId);
+                const lineTotal = line.unitPricePaise * line.quantity;
+                const lineMrp = line.mrpPaise * line.quantity;
                 return (
                   <div
                     key={line.variantId}
@@ -83,12 +101,13 @@ export default function CartPage() {
                       gap: "12px",
                     }}
                   >
-                    <div>
+                    <div style={{ flex: "1 1 200px" }}>
                       <Link href={`/products/${line.productSlug}`} style={{ fontWeight: 700 }}>
                         {line.productName}
                       </Link>
                       <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                        Pack: {line.packLabel} • SKU: {line.sku} • {formatPaiseToInr(line.unitPricePaise)} each
+                        Pack: {line.packLabel} (Net {line.netWeightG}g) • SKU: {line.sku} •{" "}
+                        {formatPaiseToInr(line.unitPricePaise)} each
                       </div>
                       <button
                         type="button"
@@ -113,36 +132,124 @@ export default function CartPage() {
                         <Heart size={12} /> Save for Later (Move to Wishlist)
                       </button>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <button
-                        type="button"
-                        onClick={() => updateQuantity(line, line.quantity - 1)}
-                        aria-label="Decrease quantity"
-                        style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
-                      >
-                        <Minus size={14} />
-                      </button>
-                      <strong>{line.quantity}</strong>
-                      <button
-                        type="button"
-                        onClick={() => updateQuantity(line, line.quantity + 1)}
-                        aria-label="Increase quantity"
-                        style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
-                      >
-                        <Plus size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateQuantity(line, 0)}
-                        aria-label="Remove item"
-                        style={{ border: "none", background: "transparent", color: dffColors.mutedText, cursor: "pointer" }}
-                      >
-                        <Trash2 size={16} />
-                      </button>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontWeight: 700, fontSize: "0.9375rem" }}>
+                          {formatPaiseToInr(lineTotal)}
+                        </div>
+                        {lineMrp > lineTotal && (
+                          <div style={{ fontSize: "0.75rem", color: dffColors.mutedText, textDecoration: "line-through" }}>
+                            {formatPaiseToInr(lineMrp)}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(line, line.quantity - 1)}
+                          aria-label="Decrease quantity"
+                          style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
+                        >
+                          <Minus size={14} />
+                        </button>
+                        <strong>{line.quantity}</strong>
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(line, line.quantity + 1)}
+                          aria-label="Increase quantity"
+                          style={{ minWidth: "36px", minHeight: "36px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, background: dffColors.ivory, cursor: "pointer" }}
+                        >
+                          <Plus size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateQuantity(line, 0)}
+                          aria-label="Remove item"
+                          style={{ border: "none", background: "transparent", color: dffColors.mutedText, cursor: "pointer" }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               })}
+
+              {/* 1-Click Frequently Paired Packs to Unlock Free Shipping */}
+              {pairedSuggestions.length > 0 && (
+                <section
+                  style={{
+                    marginTop: "8px",
+                    backgroundColor: dffColors.white,
+                    border: `1px solid ${dffColors.border}`,
+                    borderRadius: "8px",
+                    padding: "16px",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700, fontSize: "0.9375rem", marginBottom: "10px" }}>
+                    <Sparkles size={16} color={dffColors.brandGold} />
+                    Frequently Paired Packs (1-Click Add)
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px" }}>
+                    {pairedSuggestions.map(({ product, variant }) => (
+                      <div
+                        key={variant.id}
+                        style={{
+                          padding: "10px",
+                          borderRadius: "6px",
+                          backgroundColor: dffColors.ivory,
+                          border: `1px solid ${dffColors.border}`,
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                          gap: "8px",
+                        }}
+                      >
+                        <div>
+                          <Link href={`/products/${product.slug}`} style={{ fontWeight: 700, fontSize: "0.8125rem" }}>
+                            {product.name}
+                          </Link>
+                          <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                            {variant.label} • {formatPaiseToInr(variant.pricePaise)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateQuantity(
+                              {
+                                productId: product.id,
+                                productSlug: product.slug,
+                                productName: product.name,
+                                variantId: variant.id,
+                                sku: variant.sku,
+                                packLabel: variant.label,
+                                netWeightG: variant.netWeightG,
+                                grossWeightG: variant.grossWeightG,
+                                mrpPaise: variant.mrpPaise,
+                                unitPricePaise: variant.pricePaise,
+                              },
+                              1,
+                            )
+                          }
+                          style={{
+                            minHeight: "34px",
+                            borderRadius: "6px",
+                            border: `1px solid ${dffColors.brandNavy}`,
+                            backgroundColor: dffColors.white,
+                            color: dffColors.brandNavy,
+                            fontWeight: 700,
+                            fontSize: "0.75rem",
+                            cursor: "pointer",
+                          }}
+                        >
+                          + Add {variant.label}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
 
             <aside
