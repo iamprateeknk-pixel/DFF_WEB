@@ -1,0 +1,1049 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>DFFCommerce OS — Complete System Architecture &amp; Retail ERP/POS Integration Specification</title>
+<style>
+  @page {
+    size: A4;
+    margin: 16mm 14mm 18mm 14mm;
+  }
+  @page :first {
+    margin: 0;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #111827;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    font-size: 9.5pt;
+    line-height: 1.48;
+  }
+
+  /* Cover Page */
+  .cover {
+    width: 210mm;
+    min-height: 297mm;
+    background: linear-gradient(155deg, #020515 0%, #0b163b 62%, #13224e 100%);
+    color: #faf8f2;
+    padding: 26mm 20mm 22mm 20mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    page-break-after: always;
+    position: relative;
+  }
+  .cover-eyebrow {
+    color: #c8a252;
+    font-size: 9.5pt;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  .cover h1 {
+    font-size: 27pt;
+    line-height: 1.18;
+    margin: 0 0 14px;
+    color: #ffffff;
+    font-weight: 800;
+  }
+  .cover-sub {
+    font-size: 11.5pt;
+    color: #efe3cb;
+    max-width: 155mm;
+    line-height: 1.55;
+    margin: 0 0 26px;
+  }
+  .cover-divider {
+    width: 72px;
+    height: 4px;
+    background: #c8a252;
+    border-radius: 2px;
+    margin-bottom: 24px;
+  }
+  .cover-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-top: 10px;
+  }
+  .cover-card {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(200, 162, 82, 0.38);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .cover-card .k {
+    font-size: 7.5pt;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: #c8a252;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  .cover-card .v {
+    font-size: 10pt;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .cover-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 22px;
+  }
+  .metric-box {
+    background: rgba(200, 162, 82, 0.12);
+    border: 1px solid rgba(200, 162, 82, 0.45);
+    border-radius: 6px;
+    padding: 10px;
+    text-align: center;
+  }
+  .metric-box .num {
+    font-size: 16pt;
+    font-weight: 800;
+    color: #c8a252;
+  }
+  .metric-box .lbl {
+    font-size: 7.5pt;
+    color: #efe3cb;
+    margin-top: 2px;
+  }
+  .cover-footer {
+    border-top: 1px solid rgba(239, 227, 203, 0.25);
+    padding-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8.5pt;
+    color: #cbd5e1;
+  }
+
+  /* Content Sections */
+  .section {
+    margin-bottom: 18px;
+  }
+  .page-break {
+    page-break-before: always;
+  }
+  h2 {
+    font-size: 14pt;
+    color: #020515;
+    margin: 0 0 8px;
+    padding-bottom: 5px;
+    border-bottom: 2px solid #020515;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    page-break-after: avoid;
+  }
+  h2 .sec-num {
+    background: #020515;
+    color: #c8a252;
+    font-size: 9.5pt;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 800;
+  }
+  h3 {
+    font-size: 10.5pt;
+    color: #0b163b;
+    margin: 12px 0 6px;
+    page-break-after: avoid;
+  }
+  p {
+    margin: 0 0 8px;
+  }
+  ul, ol {
+    margin: 4px 0 10px;
+    padding-left: 18px;
+  }
+  li {
+    margin-bottom: 3px;
+  }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 10px;
+    font-size: 8pt;
+    page-break-inside: auto;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  th {
+    background: #020515;
+    color: #faf8f2;
+    font-weight: 700;
+    text-align: left;
+    padding: 5px 6px;
+    border: 1px solid #020515;
+  }
+  td {
+    padding: 4.5px 6px;
+    border: 1px solid #d1d5db;
+    vertical-align: top;
+  }
+  tbody tr:nth-child(even) {
+    background: #faf8f2;
+  }
+  table.compact-table {
+    font-size: 7.35pt;
+    margin: 4px 0 8px;
+  }
+  table.compact-table th {
+    padding: 3.5px 5px;
+  }
+  table.compact-table td {
+    padding: 3px 5px;
+    line-height: 1.32;
+  }
+
+  /* Callouts & Code */
+  .callout {
+    background: #faf8f2;
+    border-left: 4px solid #c8a252;
+    border-top: 1px solid #e5dcc8;
+    border-right: 1px solid #e5dcc8;
+    border-bottom: 1px solid #e5dcc8;
+    border-radius: 4px;
+    padding: 9px 12px;
+    margin: 8px 0 12px;
+    font-size: 8.6pt;
+    page-break-inside: avoid;
+  }
+  .callout-green {
+    background: #eef5ef;
+    border-left-color: #2f6b48;
+    border-color: #b7d8be;
+    border-left-width: 4px;
+  }
+  .callout-red {
+    background: #fef2f2;
+    border-left-color: #b91c1c;
+    border-color: #fecaca;
+    border-left-width: 4px;
+  }
+  code {
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    background: #f1f5f9;
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-size: 8pt;
+    color: #0f172a;
+  }
+  pre {
+    background: #0b1224;
+    color: #e2e8f0;
+    padding: 9px 11px;
+    border-radius: 6px;
+    font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+    font-size: 7.6pt;
+    line-height: 1.42;
+    overflow-x: hidden;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 6px 0 10px;
+    page-break-inside: avoid;
+  }
+  .badge {
+    display: inline-block;
+    padding: 1.5px 5px;
+    border-radius: 3px;
+    font-size: 7pt;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .b-get { background: #dbeafe; color: #1d4ed8; }
+  .b-post { background: #dcfce7; color: #15803d; }
+  .b-patch { background: #fef3c7; color: #b45309; }
+  .b-put { background: #ede9fe; color: #6d28d9; }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .card {
+    border: 1px solid #d1d5db;
+    border-radius: 6px;
+    padding: 10px 12px;
+    background: #ffffff;
+    page-break-inside: avoid;
+  }
+  .card strong.title {
+    display: block;
+    font-size: 9.2pt;
+    color: #020515;
+    margin-bottom: 4px;
+  }
+  .arch-box {
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #faf8f2;
+    padding: 10px;
+    margin: 8px 0 12px;
+    page-break-inside: avoid;
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== COVER PAGE ==================== -->
+<div class="cover">
+  <div>
+    <div class="cover-eyebrow">Chirasvi Retail Private Limited • Dry Fruit Farm</div>
+    <div class="cover-divider"></div>
+    <h1>DFFCommerce OS<br/>Complete System Architecture &amp;<br/>Retail ERP / POS Integration Spec</h1>
+    <p class="cover-sub">
+      Official technical handoff package for our Retail Store Chain / ERP / POS Software Partner.
+      Contains complete system topology, PostgreSQL 16 database schema, live REST API contracts,
+      multi-branch inventory &amp; FEFO batch rules, GST billing invariants, 4-courier logistics APIs,
+      and the exact connector specifications required to integrate retail stores with our online platform.
+    </p>
+
+    <div class="cover-grid">
+      <div class="cover-card">
+        <div class="k">Legal Entity &amp; Brand</div>
+        <div class="v">Chirasvi Retail Private Limited (Dry Fruit Farm)</div>
+      </div>
+      <div class="cover-card">
+        <div class="k">Document Version &amp; Date</div>
+        <div class="v">DFF-INT-SPEC V1.3 • 31 December 2026</div>
+      </div>
+      <div class="cover-card">
+        <div class="k">Production Stack &amp; Hosting</div>
+        <div class="v">Docker + PostgreSQL 16 + Redis 7 + Node 22 + Next.js 15</div>
+      </div>
+      <div class="cover-card">
+        <div class="k">Physical Footprint</div>
+        <div class="v">1 Jaipur Central Warehouse + 4 Jaipur &amp; 2 Jodhpur Stores</div>
+      </div>
+    </div>
+
+    <div class="cover-metrics">
+      <div class="metric-box">
+        <div class="num">7</div>
+        <div class="lbl">Branches (HQ + 6 Stores)</div>
+      </div>
+      <div class="metric-box">
+        <div class="num">26</div>
+        <div class="lbl">PostgreSQL 16 Tables</div>
+      </div>
+      <div class="metric-box">
+        <div class="num">75+</div>
+        <div class="lbl">OpenAPI 3.1 Endpoints</div>
+      </div>
+      <div class="metric-box">
+        <div class="num">5</div>
+        <div class="lbl">Razorpay + 4 Courier APIs</div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="cover-card" style="margin-bottom:14px;">
+      <div class="k">How Our Retail Store Software Vendor Should Use This Document</div>
+      <div class="v" style="font-size:9pt;font-weight:400;color:#efe3cb;line-height:1.5;">
+        1. Review Sections 1–5 for our live website architecture, branch codes, integer-paise/weight standards, database tables, and REST APIs.<br/>
+        2. Use Section 6 (Flows A–F) as the exact technical blueprint to build or configure the ERP/POS ↔ DFFCommerce OS connector.<br/>
+        3. Fill out &amp; return the <strong>10-Point Vendor Integration Questionnaire (Section 7)</strong> with your API endpoints, auth details, SKU/branch mapping, and sandbox credentials.
+      </div>
+    </div>
+    <div class="cover-footer">
+      <span>CONFIDENTIAL — FOR AUTHORIZED INTEGRATION PARTNER USE ONLY</span>
+      <span>Spec Baseline: Master V1.3 • OpenAPI 3.1.0</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SECTION 1: ARCHITECTURE ==================== -->
+<div class="section">
+  <h2><span class="sec-num">01</span> High-Level System Architecture &amp; VPS Deployment Topology</h2>
+  <p>
+    <strong>DFFCommerce OS</strong> is a dedicated single-company D2C &amp; omnichannel e-commerce platform
+    built as a TypeScript monorepo (<code>pnpm</code> workspaces) deployed on our Linux VPS via Docker containers
+    backed by <strong>PostgreSQL 16</strong> and <strong>Redis 7</strong> behind TLS reverse proxy (Nginx / Caddy).
+    All business logic, stock reservation, GST taxation, payment verification, and courier orchestration execute
+    server-side in <code>@dff/commerce-api</code> — browsers and external apps never compute authoritative prices or totals.
+  </p>
+
+  <div class="arch-box">
+    <svg viewBox="0 0 760 250" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#020515"/>
+        </marker>
+        <marker id="arrGold" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+        </marker>
+      </defs>
+      <!-- Left: Client Apps -->
+      <rect x="10" y="16" width="160" height="58" rx="6" fill="#ffffff" stroke="#020515" stroke-width="1.5"/>
+      <text x="90" y="36" text-anchor="middle" font-size="10" font-weight="700" fill="#020515">Customer Storefront</text>
+      <text x="90" y="50" text-anchor="middle" font-size="8" fill="#475569">Next.js 15 • Port 3000</text>
+      <text x="90" y="63" text-anchor="middle" font-size="7.5" fill="#2f6b48">https://dryfruitfarm.in</text>
+
+      <rect x="10" y="94" width="160" height="58" rx="6" fill="#ffffff" stroke="#020515" stroke-width="1.5"/>
+      <text x="90" y="114" text-anchor="middle" font-size="10" font-weight="700" fill="#020515">Admin &amp; Warehouse SPA</text>
+      <text x="90" y="128" text-anchor="middle" font-size="8" fill="#475569">React 19 + Vite • Port 8080</text>
+      <text x="90" y="141" text-anchor="middle" font-size="7.5" fill="#2f6b48">https://admin.dryfruitfarm.in</text>
+
+      <rect x="10" y="174" width="160" height="62" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+      <text x="90" y="194" text-anchor="middle" font-size="10" font-weight="800" fill="#92400e">RETAIL CHAIN ERP / POS</text>
+      <text x="90" y="208" text-anchor="middle" font-size="8" fill="#78350f">Jaipur HQ + 6 Retail Stores</text>
+      <text x="90" y="222" text-anchor="middle" font-size="7.5" fill="#92400e">Stock • SKU • Orders • GST</text>
+
+      <!-- Middle: Commerce API -->
+      <rect x="230" y="24" width="245" height="145" rx="8" fill="#020515"/>
+      <text x="352" y="45" text-anchor="middle" font-size="11" font-weight="800" fill="#c8a252">@dff/commerce-api (Node 22)</text>
+      <text x="352" y="59" text-anchor="middle" font-size="8" fill="#efe3cb">https://api.dryfruitfarm.in • Port 9000</text>
+      <rect x="244" y="70" width="104" height="24" rx="4" fill="#1e293b"/>
+      <text x="296" y="85" text-anchor="middle" font-size="7.5" fill="#ffffff">Catalogue &amp; ATP Stock</text>
+      <rect x="357" y="70" width="104" height="24" rx="4" fill="#1e293b"/>
+      <text x="409" y="85" text-anchor="middle" font-size="7.5" fill="#ffffff">Checkout &amp; Razorpay</text>
+      <rect x="244" y="100" width="104" height="24" rx="4" fill="#1e293b"/>
+      <text x="296" y="115" text-anchor="middle" font-size="7.5" fill="#ffffff">Warehouse FEFO / QC</text>
+      <rect x="357" y="100" width="104" height="24" rx="4" fill="#1e293b"/>
+      <text x="409" y="115" text-anchor="middle" font-size="7.5" fill="#ffffff">GST Finance &amp; Challans</text>
+      <rect x="244" y="130" width="217" height="26" rx="4" fill="#2f6b48"/>
+      <text x="352" y="146" text-anchor="middle" font-size="8" font-weight="700" fill="#ffffff">ERP Sync Boundary • Outbox/Inbox • RBAC</text>
+
+      <!-- Bottom Middle: Data Layer -->
+      <rect x="230" y="186" width="125" height="50" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+      <text x="292" y="206" text-anchor="middle" font-size="9.5" font-weight="700" fill="#1e3a8a">PostgreSQL 16</text>
+      <text x="292" y="220" text-anchor="middle" font-size="7.5" fill="#334155">26 Tables • Private :5432</text>
+
+      <rect x="368" y="186" width="107" height="50" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+      <text x="421" y="206" text-anchor="middle" font-size="9.5" font-weight="700" fill="#991b1b">Redis 7 (AOF)</text>
+      <text x="421" y="220" text-anchor="middle" font-size="7.5" fill="#334155">Locks / Rate Limit</text>
+
+      <!-- Right: External Integrations -->
+      <rect x="540" y="18" width="210" height="48" rx="6" fill="#ffffff" stroke="#2f6b48" stroke-width="1.5"/>
+      <text x="645" y="37" text-anchor="middle" font-size="9.5" font-weight="700" fill="#020515">Razorpay Payment Gateway</text>
+      <text x="645" y="51" text-anchor="middle" font-size="7.5" fill="#475569">UPI / Cards / NetBanking + Webhooks</text>
+
+      <rect x="540" y="80" width="210" height="72" rx="6" fill="#ffffff" stroke="#020515" stroke-width="1.5"/>
+      <text x="645" y="99" text-anchor="middle" font-size="9.5" font-weight="700" fill="#020515">4-Courier Logistics Hub</text>
+      <text x="645" y="114" text-anchor="middle" font-size="8" fill="#1e293b">Blue Dart • Delhivery • Shiprocket • Shipmozo</text>
+      <text x="645" y="128" text-anchor="middle" font-size="7.5" fill="#475569">Live Rates • AWB • 4x6 Labels • Tracking</text>
+      <text x="645" y="141" text-anchor="middle" font-size="7.5" fill="#2f6b48">/v1/webhooks/couriers/{provider}</text>
+
+      <rect x="540" y="168" width="210" height="66" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+      <text x="645" y="188" text-anchor="middle" font-size="9.5" font-weight="700" fill="#020515">Notifications &amp; Media</text>
+      <text x="645" y="203" text-anchor="middle" font-size="8" fill="#475569">MSG91 (SMS/OTP) • AiSensy (WhatsApp)</text>
+      <text x="645" y="218" text-anchor="middle" font-size="7.5" fill="#475569">AWS SES (Email) • Cloudflare R2 Media</text>
+
+      <!-- Arrows -->
+      <line x1="170" y1="45" x2="226" y2="62" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="170" y1="123" x2="226" y2="112" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="170" y1="205" x2="226" y2="145" stroke="#b45309" stroke-width="2" marker-end="url(#arrGold)" marker-start="url(#arrGold)"/>
+      <line x1="292" y1="169" x2="292" y2="184" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="421" y1="169" x2="421" y2="184" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="475" y1="54" x2="536" y2="42" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="475" y1="108" x2="536" y2="112" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+      <line x1="475" y1="145" x2="536" y2="194" stroke="#020515" stroke-width="1.5" marker-end="url(#arr)"/>
+    </svg>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:20%;">Subsystem / Package</th>
+        <th style="width:22%;">Technology &amp; Port</th>
+        <th style="width:58%;">Core Responsibilities</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>@dff/storefront</code></td>
+        <td>Next.js 15 (React 19)<br/>Internal <code>:3000</code></td>
+        <td>Public D2C web store, Hindi/English bilingual UI, zero PIN gate browsing, PDP food/FSSAI disclosures, Cart Drawer, Checkout PIN auto-check, Razorpay <code>checkout.js</code>, Guest GST Invoice modal, Branded <code>/track</code>, Corporate Gifting.</td>
+      </tr>
+      <tr>
+        <td><code>@dff/commerce-api</code></td>
+        <td>Node.js 22 + TypeScript<br/>Internal <code>:9000</code></td>
+        <td>Single authoritative backend: Catalogue &amp; ATP stock, Checkout quotes &amp; stock reservation TTL, Razorpay HMAC verify, Multi-Courier API orchestrator, Warehouse FEFO pick/pack/QC/labels, Immutable GST invoices/credit notes/challans, ERP Sync Boundary, Outbox/Inbox DLQ.</td>
+      </tr>
+      <tr>
+        <td><code>@dff/admin</code></td>
+        <td>React 19 + Vite + Nginx<br/>Internal <code>:8080</code></td>
+        <td>Staff operations portal (10 RBAC roles + MFA): Dashboard KPIs, Catalogue &amp; CSV Importer, Coupon Studio, Courier Policy &amp; 4-Courier Rate Simulator, Warehouse Scan-to-Pack + 4×6 Label &amp; Packing Slip print, GST Finance + GSTR-1 CSV export, CMS, Integrations/DLQ.</td>
+      </tr>
+      <tr>
+        <td>Shared Packages</td>
+        <td><code>@dff/contracts</code>, <code>@dff/validation</code>, <code>@dff/auth</code>, <code>@dff/ui</code>, <code>@dff/design-tokens</code></td>
+        <td>Shared TypeScript DTO contracts, Zod schemas (6-digit Indian PIN, 10-digit mobile, GSTIN, integer paise), deny-by-default RBAC &amp; MFA engine, and IST formatting utilities.</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ==================== SECTION 2: BRANCH MASTER & OMNICHANNEL RULES ==================== -->
+<div class="section page-break">
+  <h2><span class="sec-num">02</span> Retail Chain Branch Master &amp; Omnichannel Inventory Rules</h2>
+  <p>
+    Dry Fruit Farm operates as a single legal entity (<strong>Chirasvi Retail Private Limited</strong>) across
+    <strong>1 Central Warehouse</strong> and <strong>6 Physical Retail Stores</strong> in Rajasthan. All ERP / POS
+    stock, order, and branch-transfer integrations must map strictly to these canonical location identifiers:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Website Location ID</th>
+        <th>Suggested ERP Branch Code</th>
+        <th>Facility Name</th>
+        <th>City / PIN</th>
+        <th>Online Fulfillment Role</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>loc_jaipur_hq</code></td>
+        <td><code>JPR_HQ</code></td>
+        <td>Central Fulfillment Warehouse &amp; QC Hub</td>
+        <td>Jaipur, RJ (<code>302001</code>)</td>
+        <td><strong>Primary online stock pool</strong>, FEFO packing, QC &amp; 4-courier dispatch</td>
+      </tr>
+      <tr>
+        <td><code>loc_jaipur_s1</code></td>
+        <td><code>JPR_S1</code></td>
+        <td>Dry Fruit Farm — Jaipur Store 1 (Flagship)</td>
+        <td>Jaipur, Rajasthan</td>
+        <td>Retail POS store; optional Phase-2 hyperlocal / store-scoped stock</td>
+      </tr>
+      <tr>
+        <td><code>loc_jaipur_s2</code></td>
+        <td><code>JPR_S2</code></td>
+        <td>Dry Fruit Farm — Jaipur Store 2</td>
+        <td>Jaipur, Rajasthan</td>
+        <td>Retail POS store; receives HO stock via Delivery Challan</td>
+      </tr>
+      <tr>
+        <td><code>loc_jaipur_s3</code></td>
+        <td><code>JPR_S3</code></td>
+        <td>Dry Fruit Farm — Jaipur Store 3</td>
+        <td>Jaipur, Rajasthan</td>
+        <td>Retail POS store; receives HO stock via Delivery Challan</td>
+      </tr>
+      <tr>
+        <td><code>loc_jaipur_s4</code></td>
+        <td><code>JPR_S4</code></td>
+        <td>Dry Fruit Farm — Jaipur Store 4</td>
+        <td>Jaipur, Rajasthan</td>
+        <td>Retail POS store; receives HO stock via Delivery Challan</td>
+      </tr>
+      <tr>
+        <td><code>loc_jodhpur_s1</code></td>
+        <td><code>JDH_S1</code></td>
+        <td>Dry Fruit Farm — Jodhpur Store 1</td>
+        <td>Jodhpur, Rajasthan</td>
+        <td>Regional Marwar retail flagship; branch transfer challan destination</td>
+      </tr>
+      <tr>
+        <td><code>loc_jodhpur_s2</code></td>
+        <td><code>JDH_S2</code></td>
+        <td>Dry Fruit Farm — Jodhpur Store 2</td>
+        <td>Jodhpur, Rajasthan</td>
+        <td>Retail POS store; branch transfer challan destination</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout callout-red">
+    <strong>Mandatory ERP / POS Inventory Safety Invariants (Enforced in <code>erp-sync-service.ts</code>):</strong>
+    <ol style="margin-bottom:0;">
+      <li><strong>30-Minute Sync Staleness Guard:</strong> If ERP stock snapshot timestamp (<code>synced_at_ms</code>) is older than <code>30 minutes</code> (configurable), the website automatically returns <code>sellable_qty = 0, stale = true</code> for that branch SKU to prevent overselling.</li>
+      <li><strong>In-Transit Transfer-Out Exclusion:</strong> Stock dispatched from Jaipur HQ to a retail store (<code>in_transit_transfer_out_qty</code>) is <strong>strictly excluded</strong> from store online availability until the receiving store posts Goods Receipt Note (GRN) confirmation.</li>
+      <li><strong>Food Return Quarantine Lock:</strong> Online food returns always enter <code>quarantined</code> status (<code>auto_restocked = false</code>). The retail ERP must <strong>never</strong> automatically add returned food packs back into sellable stock without an explicit QC approval disposition event.</li>
+      <li><strong>ATP Reservation Lock:</strong> When a customer initiates Razorpay checkout, Commerce API holds temporary TTL stock reservation. ERP sync must either push <em>physical on-hand</em> stock (allowing Commerce API to deduct active reservations) or consume our real-time order confirmation webhook.</li>
+    </ol>
+  </div>
+
+  <div class="page-break"></div>
+  <h2><span class="sec-num">03</span> Non-Negotiable Data, SKU, Weight &amp; Tax Standards</h2>
+  <div class="grid-2">
+    <div class="card">
+      <strong class="title">1. Money = Integer Paise Only</strong>
+      All monetary values across API payloads, webhooks, and PostgreSQL use <code>bigint</code> <strong>integer paise</strong>
+      (<code>₹1.00 = 100</code>, e.g., <code>₹849.00 = 84900</code>). Never send floating-point rupee decimals in financial APIs.
+      GST rates are integer basis points (<code>500 bps = 5.0%</code>, <code>1200 bps = 12.0%</code>).
+    </div>
+    <div class="card">
+      <strong class="title">2. Net Weight vs. Gross Weight</strong>
+      Every sellable pack variant maintains two distinct gram weights:
+      <code>net_weight_g</code> (edible food quantity used for FSSAI labels &amp; ₹/100g pricing) and
+      <code>gross_weight_g</code> (packed pouch/jar/box weight used for courier freight slabs).
+    </div>
+    <div class="card">
+      <strong class="title">3. Archive-Safe SKU Lifecycle</strong>
+      Referenced SKUs are <strong>never hard-deleted</strong>. Discontinued retail items must transition to
+      <code>status = "archived"</code> via <code>POST /v1/admin/products/{id}/archive</code> so historical GST invoices,
+      credit notes, and FEFO lot audits remain intact.
+    </div>
+    <div class="card">
+      <strong class="title">4. Timezone &amp; Invoice Numbering</strong>
+      All timestamps are stored and exchanged in <strong>UTC ISO-8601</strong> (<code>timestamptz</code>) and displayed
+      in <strong>IST (Asia/Kolkata)</strong>. Online GST invoices use a dedicated sequential series
+      (<code>DFF/FY26-27/INV/00001</code>) so they <strong>never collide</strong> with retail store POS bill series.
+    </div>
+  </div>
+
+  <h3>Sample Canonical SKU &amp; Food Profile Mapping</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Website SKU</th>
+        <th>Product &amp; Pack</th>
+        <th>Net / Gross (g)</th>
+        <th>MRP / Price (Paise)</th>
+        <th>HSN Code</th>
+        <th>GST (bps)</th>
+        <th>Hindi/Hinglish Aliases</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>DFF-MAMRA-250G</code></td>
+        <td>Iranian Mamra Almonds (250 g)</td>
+        <td>250 g / 295 g</td>
+        <td>95000 / 84900</td>
+        <td><code>08021200</code></td>
+        <td>500 (5%)</td>
+        <td>badam, mamra badam, बादाम</td>
+      </tr>
+      <tr>
+        <td><code>DFF-MAMRA-500G</code></td>
+        <td>Iranian Mamra Almonds (500 g)</td>
+        <td>500 g / 560 g</td>
+        <td>185000 / 162500</td>
+        <td><code>08021200</code></td>
+        <td>500 (5%)</td>
+        <td>badam, mamra badam, बादाम</td>
+      </tr>
+      <tr>
+        <td><code>DFF-W180-250G</code></td>
+        <td>Jumbo Whole Cashews W180 (250 g)</td>
+        <td>250 g / 290 g</td>
+        <td>46000 / 39900</td>
+        <td><code>08013220</code></td>
+        <td>500 (5%)</td>
+        <td>kaju, काजू, cashew</td>
+      </tr>
+      <tr>
+        <td><code>DFF-WAL-250G</code></td>
+        <td>Kashmiri Snow-White Walnuts (250 g)</td>
+        <td>250 g / 295 g</td>
+        <td>54000 / 46500</td>
+        <td><code>08023200</code></td>
+        <td>500 (5%)</td>
+        <td>akhrot, अखरोट, walnut</td>
+      </tr>
+      <tr>
+        <td><code>DFF-MDJ-500G</code></td>
+        <td>Jumbo Medjool Dates (500 g)</td>
+        <td>500 g / 580 g</td>
+        <td>82000 / 72500</td>
+        <td><code>08041020</code></td>
+        <td>500 (5%)</td>
+        <td>khajoor, खजूर, dates</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ==================== SECTION 4: POSTGRESQL DATABASE SCHEMA ==================== -->
+<div class="section page-break">
+  <h2><span class="sec-num">04</span> PostgreSQL 16 Database Schema (All 26 Production Tables)</h2>
+  <p>
+    Our PostgreSQL 16 schema is managed via idempotent SQL migrations (<code>0001_dff_extensions_up.sql</code> and
+    <code>0002_dff_growth_and_docs_up.sql</code>). External retail software should integrate through our
+    <strong>REST API / Webhook layer</strong> (never direct writes into live PostgreSQL tables) so validation,
+    optimistic locking, and audit trails are always preserved.
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:24%;">Domain</th>
+        <th style="width:32%;">PostgreSQL Tables</th>
+        <th style="width:44%;">Key Constraints &amp; Integration Relevance</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Identity, Consent &amp; Loyalty</strong></td>
+        <td><code>dff_verified_identity</code><br/><code>dff_customer_consent</code><br/><code>dff_loyalty_ledger</code></td>
+        <td><code>UNIQUE(channel, normalized_value)</code> prevents duplicate customer accounts; DPDP explicit opt-in flags (default off); immutable points ledger for omnichannel loyalty sync.</td>
+      </tr>
+      <tr>
+        <td><strong>Catalogue, Food &amp; Reviews</strong></td>
+        <td><code>dff_food_profile</code><br/><code>dff_product_review</code><br/><code>dff_redirect_rule</code></td>
+        <td>Stores FSSAI verification date, origin, grade, allergens, nutrition per 100g, net/gross weights. Reviews strictly enforce <code>UNIQUE(product_slug, verified_order_id)</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>Checkout, Quotes &amp; Payments</strong></td>
+        <td><code>dff_courier_service</code><br/><code>dff_checkout_quote</code><br/><code>dff_payment_attempt</code></td>
+        <td>Local courier allow/deny policy (<code>version</code> optimistic lock); short-lived checkout quote snapshots; payment idempotency via <code>UNIQUE(idempotency_key)</code> &amp; <code>UNIQUE(provider, provider_order_id)</code>.</td>
+      </tr>
+      <tr>
+        <td><strong>GST Finance, Challans &amp; B2B</strong></td>
+        <td><code>dff_invoice</code><br/><code>dff_credit_note</code><br/><code>dff_quotation</code><br/><code>dff_delivery_challan</code><br/><code>dff_settlement_record</code></td>
+        <td>Immutable sequential GST invoices (<code>UNIQUE(fiscal_year, series_code, sequence_number)</code>); bounded credit notes; corporate GST quotations; non-invoice HO→Store branch transfer challans; Razorpay/COD UTR reconciliation.</td>
+      </tr>
+      <tr>
+        <td><strong>Warehouse, Logistics &amp; Returns</strong></td>
+        <td><code>dff_parcel</code><br/><code>dff_shipment_event</code><br/><code>dff_return_case</code></td>
+        <td>Multi-courier parcel AWB &amp; status; deduplicated carrier scan checkpoints <code>UNIQUE(parcel_id, provider_event_key)</code>; food return quarantine records (<code>auto_restock = false</code>).</td>
+      </tr>
+      <tr>
+        <td><strong>CMS, CRM &amp; Corporate Leads</strong></td>
+        <td><code>dff_cms_page_version</code><br/><code>dff_cms_publish_pointer</code><br/><code>dff_journal_article</code><br/><code>dff_support_ticket</code><br/><code>dff_corporate_lead</code></td>
+        <td>Atomic Website Studio page publish/rollback; source-reviewed Journal CMS; order-linked support tickets; corporate gifting inquiries (min 10 boxes).</td>
+      </tr>
+      <tr>
+        <td><strong>Reliable Sync &amp; Audit</strong></td>
+        <td><code>dff_inbox_event</code><br/><code>dff_outbox_event</code><br/><code>dff_audit_event</code></td>
+        <td>Inbound webhook deduplication <code>UNIQUE(provider, provider_event_key)</code>; durable outbox with bounded exponential backoff &amp; DLQ replay for ERP pushes; append-only secret/PII-redacted audit trail.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="page-break"></div>
+  <h2><span class="sec-num">05</span> Security, Authentication &amp; Complete REST API Directory</h2>
+  <div class="callout callout-green">
+    <strong>API Base URL (Production):</strong> <code>https://api.dryfruitfarm.in</code> &nbsp;|&nbsp;
+    <strong>Format:</strong> JSON (UTF-8) &nbsp;|&nbsp;
+    <strong>Error Envelope:</strong> <code>{ code, message, request_id, retryable, field_errors? }</code><br/>
+    <strong>Staff / ERP Integration Auth:</strong> Signed bearer/staff token via <code>x-dff-staff-token</code> (plus scoped RBAC permissions &amp; MFA for privileged roles). Inbound webhooks require <strong>HMAC-SHA256 / provider token verification</strong> against the raw request body.
+  </div>
+
+  <h3>RBAC Role &amp; Permission Isolation (10 Roles — Deny by Default)</h3>
+  <table class="compact-table">
+    <thead>
+      <tr>
+        <th>Role</th>
+        <th>Scope</th>
+        <th>Allowed Capabilities (Relevant for Staff &amp; ERP Connector Service Accounts)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>owner</code> / <code>manager</code></td>
+        <td>Global (MFA)</td>
+        <td>Full dashboard, order exceptions, commercial rules, promotion/CMS approvals, refund approvals.</td>
+      </tr>
+      <tr>
+        <td><code>catalogue_staff</code></td>
+        <td>Catalogue</td>
+        <td>Create/update products, variants, categories, CSV bulk import, food disclosures, archive SKUs.</td>
+      </tr>
+      <tr>
+        <td><code>accountant</code></td>
+        <td>Finance (MFA)</td>
+        <td>GST invoices, credit notes, corporate quotations, branch transfer challans, COD lifecycle, settlements, GSTR-1 export.</td>
+      </tr>
+      <tr>
+        <td><code>warehouse_staff</code> / <code>dispatch_staff</code></td>
+        <td>Location-Scoped</td>
+        <td>FEFO scan-to-pick, pack &amp; weigh, QC pass, 4-courier rate compare, AWB/manifest/label print, handover, tracking sync, return quarantine QC.</td>
+      </tr>
+      <tr>
+        <td><code>store_manager</code></td>
+        <td>Mapped Store Only</td>
+        <td>Strictly scoped to one assigned retail branch (e.g., <code>loc_jodhpur_s1</code>) — cross-branch access denied.</td>
+      </tr>
+      <tr>
+        <td><code>technical_maintainer</code></td>
+        <td>Technical (MFA)</td>
+        <td>Integration health, masked provider credentials, durable outbox/DLQ replay, audit log inspection.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Live REST API Directory (OpenAPI 3.1.0 — Key Endpoints)</h3>
+  <table class="compact-table">
+    <thead>
+      <tr>
+        <th style="width:18%;">Group</th>
+        <th style="width:42%;">Method &amp; Endpoint Path</th>
+        <th style="width:40%;">Function / Purpose</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Health</strong></td>
+        <td><span class="badge b-get">GET</span> <code>/health</code>, <code>/ready</code></td>
+        <td>Liveness &amp; PostgreSQL/dependency readiness probes</td>
+      </tr>
+      <tr>
+        <td><strong>Public Storefront</strong></td>
+        <td><span class="badge b-get">GET</span> <code>/v1/categories</code>, <code>/v1/products</code>, <code>/v1/products/{slug}</code>, <code>/v1/search</code>, <code>/v1/promotions/public</code>, <code>/v1/merchant-feed.json</code></td>
+        <td>Zero PIN-gate catalogue browsing with ATP stock, Hindi/Hinglish search, active offers &amp; Google Merchant feed</td>
+      </tr>
+      <tr>
+        <td><strong>Cart &amp; Checkout</strong></td>
+        <td><span class="badge b-post">POST</span> <code>/v1/carts</code>, <code>/v1/checkout/quote</code>, <code>/v1/checkout/attempt</code>, <code>/v1/payments/verify</code></td>
+        <td>Owner-scoped carts, checkout-only 6-digit PIN courier quote, stock reservation TTL &amp; Razorpay HMAC verification</td>
+      </tr>
+      <tr>
+        <td><strong>Tracking &amp; Account</strong></td>
+        <td><span class="badge b-get">GET</span> <code>/v1/tracking/{token}</code>, <code>/v1/orders/{id}</code>, <code>/v1/orders/{id}/invoice</code><br/><span class="badge b-post">POST</span> <code>/v1/auth/otp/request</code>, <code>/v1/auth/otp/verify</code></td>
+        <td>Signed guest parcel tracking (PII redacted), customer orders &amp; GST invoices, single-use Mobile/Email OTP auth</td>
+      </tr>
+      <tr>
+        <td><strong>Admin Catalogue &amp; ERP Sync</strong></td>
+        <td><span class="badge b-get">GET</span> <code>/v1/admin/catalogue</code><br/><span class="badge b-post">POST</span> <code>/v1/admin/categories</code>, <code>/v1/admin/products</code>, <code>/v1/admin/catalogue/csv-import</code>, <code>/v1/admin/products/{id}/archive</code></td>
+        <td>Master SKU &amp; variant sync, dry-run/commit bulk CSV import, archive-safe discontinuation</td>
+      </tr>
+      <tr>
+        <td><strong>Warehouse &amp; 4 Couriers</strong></td>
+        <td><span class="badge b-post">POST</span> <code>/v1/admin/couriers/rates</code>, <code>/v1/admin/fulfillments/{id}/{stage}</code>, <code>/v1/admin/parcels/{id}/assign</code>, <code>/v1/admin/parcels/{id}/sync-tracking</code><br/><span class="badge b-get">GET</span> <code>/v1/admin/parcels/{id}/label</code>, <code>/packing-slip</code></td>
+        <td>Blue Dart / Delhivery / Shiprocket / Shipmozo rate shopping, FEFO pick/pack/QC, AWB &amp; pickup, 4×6 label &amp; packing slip HTML</td>
+      </tr>
+      <tr>
+        <td><strong>GST Finance &amp; Challans</strong></td>
+        <td><span class="badge b-get">GET</span> <code>/v1/admin/finance</code>, <code>/v1/admin/overview</code>, <code>/v1/admin/analytics/profit</code><br/><span class="badge b-post">POST</span> <code>/v1/admin/finance/credit-notes</code>, <code>/quotations</code>, <code>/challans</code>, <code>/settlements</code>, <code>/cod-status</code></td>
+        <td>Immutable GST invoices, bounded credit notes, HO→Store delivery challans, Razorpay UTR settlements, COD lifecycle</td>
+      </tr>
+      <tr>
+        <td><strong>Webhooks &amp; Outbox DLQ</strong></td>
+        <td><span class="badge b-post">POST</span> <code>/v1/webhooks/razorpay</code>, <code>/v1/webhooks/couriers/{provider}</code><br/><span class="badge b-get">GET</span> <code>/v1/admin/integrations/health</code>, <code>/v1/admin/outbox</code>, <code>/v1/admin/audit-events</code></td>
+        <td>Signed payment &amp; 4-courier tracking webhooks, provider health dashboard, failed-event DLQ replay</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ==================== SECTION 6: RETAIL ERP/POS INTEGRATION BLUEPRINT ==================== -->
+<div class="section page-break">
+  <h2><span class="sec-num">06</span> Retail Store Chain ERP / POS Connector Blueprint (Flows A–F)</h2>
+  <p>
+    Below are the <strong>6 exact integration flows</strong> between your Retail Store Chain / ERP / POS software
+    and <strong>DFFCommerce OS</strong>. Our backend already contains the ERP Sync Boundary
+    (<code>OmnichannelErpBoundaryService</code>), Integration Hub registry (<code>LOGIC_ERP_SYNC_ENABLED</code> /
+    <code>INVEXA_SYNC_ENABLED</code>), and durable outbox/inbox tables ready to connect as soon as your vendor
+    provides API credentials or builds their side of the webhook/polling connector.
+  </p>
+
+  <h3>Flow A — Master Product, Variant &amp; Price Sync (Retail ERP → Website)</h3>
+  <p>
+    When the retail head office adds a new dry-fruit SKU or revises MRP/selling price, push via
+    <code>POST /v1/admin/products</code> (single SKU) or <code>POST /v1/admin/catalogue/csv-import</code> (bulk dry-run + commit):
+  </p>
+<pre>{
+  "name": "Roasted Salted Iranian Pistachios",
+  "category_id": "cat_almonds",
+  "sku": "DFF-PISTA-250G",
+  "aliases": ["pista", "पिस्ता", "pistachio"],
+  "net_weight_g": 250,
+  "gross_weight_g": 295,
+  "mrp_paise": 62000,
+  "price_paise": 54900,
+  "hsn_code": "08025100",
+  "gst_rate_bps": 500
+}</pre>
+  <p style="font-size:8pt;color:#475569;">
+    Bulk CSV columns supported by <code>/v1/admin/catalogue/csv-import</code>:
+    <code>sku,slug,name,category_id,net_weight_g,gross_weight_g,mrp_paise,price_paise,hsn_code,gst_rate_bps</code>
+    (supports <code>dry_run: true</code> validation before committing).
+  </p>
+
+  <h3>Flow B — Multi-Branch Stock &amp; FEFO Batch Sync (Retail ERP → Website, Every 5–15 Mins)</h3>
+  <p>
+    Retail ERP pushes branch-wise physical stock snapshots matching our <code>ErpStockSnapshot</code> interface.
+    <strong>Important:</strong> Keep <code>in_transit_transfer_out_qty</code> separate from <code>physical_qty</code>.
+  </p>
+<pre>{
+  "branch_code": "JPR_HQ",
+  "external_sku": "DFF-MAMRA-500G",
+  "physical_qty": 48,
+  "in_transit_transfer_out_qty": 12,
+  "lot_id": "LOT-2026-MAMRA-09",
+  "lot_expiry_iso": "2027-06-30",
+  "synced_at_ms": 1798744800000
+}</pre>
+
+  <h3>Flow C — Verified Online Order Push / Pull (Website → Retail ERP / Billing POS)</h3>
+  <p>
+    Orders are emitted to ERP <strong>only after</strong> server-verified Razorpay HMAC capture (for prepaid) or
+    confirmed COD creation — never on abandoned checkout attempts. ERP can either poll <code>GET /v1/admin/overview</code>
+    + <code>GET /v1/admin/finance</code> or receive signed webhook pushes from our Durable Outbox:
+  </p>
+<pre>{
+  "event_id": "outbox_evt_98a12f",
+  "event_type": "order.confirmed",
+  "order_id": "DFF-2026-1020BB",
+  "invoice_number": "DFF/FY26-27/INV/00042",
+  "location_id": "loc_jaipur_hq",
+  "payment_method": "prepaid",
+  "payment_status": "captured",
+  "supply_type": "intra_state",
+  "delivery_pin": "302001",
+  "delivery_state": "Rajasthan",
+  "totals_paise": {
+    "subtotal_paise": 162500,
+    "discount_paise": 16250,
+    "shipping_paise": 0,
+    "cod_fee_paise": 0,
+    "cgst_paise": 3482,
+    "sgst_paise": 3482,
+    "igst_paise": 0,
+    "grand_total_paise": 146250
+  },
+  "lines": [
+    {
+      "sku": "DFF-MAMRA-500G",
+      "qty": 1,
+      "hsn_code": "08021200",
+      "gst_rate_bps": 500,
+      "net_weight_g": 500,
+      "unit_price_paise": 162500,
+      "allocated_discount_paise": 16250
+    }
+  ],
+  "created_at": "2026-12-31T10:15:00Z"
+}</pre>
+
+  <h3>Flow D — GST Invoices, Credit Notes, Branch Challans &amp; Settlements</h3>
+  <ul>
+    <li><strong>GST Invoice Separation:</strong> Online orders generate immutable tax invoices on series <code>DFF/FY26-27/INV/xxxxx</code> (CGST+SGST for Rajasthan intra-state, IGST for inter-state). ERP imports these into a separate online sales voucher series (or via 1-click <strong>GSTR-1 / Tally CSV Export</strong> from Admin Finance).</li>
+    <li><strong>Bounded Credit Notes:</strong> Full or partial refunds create immutable GST Credit Notes (<code>POST /v1/admin/finance/credit-notes</code>) bounded strictly by invoiced total — synced to ERP to adjust net sales &amp; GSTR-1.</li>
+    <li><strong>HO → Store Branch Transfers:</strong> Non-sale internal stock transfers between Jaipur HQ and the 6 retail stores issue Delivery Challans (<code>POST /v1/admin/finance/challans</code>) — never counted as taxable revenue.</li>
+    <li><strong>Payment &amp; COD Reconciliation:</strong> Razorpay UTR settlements (<code>POST /v1/admin/finance/settlements</code>) and COD lifecycle transitions (<code>cod_due → cod_collected → cod_remitted</code> via <code>POST /v1/admin/finance/cod-status</code>) provide clean ledger closure.</li>
+  </ul>
+
+  <h3>Flow E &amp; F — 4-Courier Dispatch, Labels &amp; Food Return Quarantine</h3>
+  <ul>
+    <li><strong>Warehouse Flow:</strong> Reserved → Scan SKU &amp; FEFO Lot (<code>/pick</code>) → Weigh Gross Parcel (<code>/pack</code>) → Independent QC Pass (<code>/qc-pass</code>) → Compare Live Rates across <strong>Blue Dart, Delhivery, Shiprocket, Shipmozo</strong> (<code>/v1/admin/couriers/rates</code>) → Assign AWB &amp; Schedule Pickup (<code>/v1/admin/parcels/{id}/assign</code>) → Print 4×6 Label (<code>/label</code>) &amp; Packing Slip (<code>/packing-slip</code>) → Carrier Handover (<code>/handover</code>) → Live Tracking Sync.</li>
+    <li><strong>Food Returns:</strong> RTO / customer returns hit <code>POST /v1/admin/returns</code> (<code>status: quarantined</code>). ERP stock is updated <em>only</em> if Warehouse QC explicitly approves restock (<code>qc_approved_restock</code>); damaged/opened packs log <code>qc_rejected_disposed</code> as shrinkage/write-off.</li>
+  </ul>
+</div>
+
+<!-- ==================== SECTION 7: VENDOR QUESTIONNAIRE ==================== -->
+<div class="section page-break">
+  <h2><span class="sec-num">07</span> Vendor Integration Questionnaire (For Retail Software Team to Fill)</h2>
+  <p>
+    Please share this page with your <strong>Retail Store Chain / ERP / POS Software Company</strong>.
+    Once they fill in the right-hand column with their technical details and sandbox credentials, we can
+    activate and test the live bidirectional connector immediately inside <code>DFFCommerce OS</code>.
+  </p>
+
+  <table class="compact-table">
+    <thead>
+      <tr>
+        <th style="width:6%;">#</th>
+        <th style="width:32%;">Integration Topic / Question</th>
+        <th style="width:32%;">DFFCommerce OS Requirement</th>
+        <th style="width:30%;">Retail Software Vendor Response</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>1</strong></td>
+        <td><strong>ERP / POS Software Name &amp; Architecture</strong><br/>Cloud SaaS vs. On-Premise Server?</td>
+        <td>HTTPS REST API reachable from our VPS (or outbound webhook push from ERP to <code>https://api.dryfruitfarm.in</code>).</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>2</strong></td>
+        <td><strong>API Base URL, Docs &amp; Authentication</strong><br/>API Key, OAuth2, JWT, or Basic Auth?</td>
+        <td>Provide Sandbox + Production Base URLs, API docs/Postman collection, and token expiry/refresh details.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>3</strong></td>
+        <td><strong>Branch / Godown Codes</strong><br/>Exact IDs for Jaipur HQ + 6 Stores</td>
+        <td>Provide exact ERP branch codes to map to <code>loc_jaipur_hq</code>, <code>loc_jaipur_s1..s4</code>, <code>loc_jodhpur_s1..s2</code>.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>4</strong></td>
+        <td><strong>Item / SKU &amp; Barcode Structure</strong><br/>Do 250g / 500g / 1kg have distinct item codes?</td>
+        <td>Confirm if each pack weight has a unique SKU/EAN barcode and exposes <code>net_weight_g</code>, HSN, GST%, MRP, Selling Price.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>5</strong></td>
+        <td><strong>Real-Time Stock Sync Mode &amp; Cadence</strong><br/>Webhook push or polling API?</td>
+        <td>We require stock sync every <strong>5–15 mins</strong> (30-min staleness guard) with <code>in_transit_transfer_out_qty</code> kept separate.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>6</strong></td>
+        <td><strong>Batch / Lot &amp; Expiry (FEFO) API</strong><br/>Does ERP track batch number &amp; expiry date?</td>
+        <td>Confirm if stock API returns active lot numbers + expiry dates so online warehouse scanning stays synchronized.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>7</strong></td>
+        <td><strong>Online Sales Order Ingestion</strong><br/>Can ERP accept JSON Sales Order / Invoice API?</td>
+        <td>Confirm endpoint &amp; required fields to push confirmed online orders (with CGST/SGST/IGST, shipping, COD fee, discounts).</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>8</strong></td>
+        <td><strong>GST Invoice Series &amp; Credit Notes</strong><br/>Who owns online invoice numbering?</td>
+        <td>Recommended: Website generates <code>DFF/FY26-27/INV/xxxx</code> &amp; ERP imports as dedicated Online Voucher Series + Credit Notes.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>9</strong></td>
+        <td><strong>Customer Loyalty &amp; Gift Vouchers</strong><br/>Do retail stores use mobile-linked loyalty points?</td>
+        <td>Optional Phase-2: Share API if retail store phone-number loyalty points should sync with online <code>dff_loyalty_ledger</code>.</td>
+        <td style="height:22px;"></td>
+      </tr>
+      <tr>
+        <td><strong>10</strong></td>
+        <td><strong>Sandbox Access, Rate Limits &amp; IP Whitelist</strong><br/>Technical POC &amp; test timeline</td>
+        <td>Share sandbox credentials, API rate limits, whether VPS static IP whitelisting is needed, and developer contact email/phone.</td>
+        <td style="height:22px;"></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Recommended 3-Step Integration Rollout Plan (Zero Disruption to Retail Stores):</strong>
+    <ol style="margin-bottom:0;">
+      <li><strong>Week 1 — Read-Only Master &amp; Stock Sync (Staging):</strong> Map Jaipur HQ SKU codes &amp; branch codes; connect 15-minute stock sync to staging VPS and verify 30-min staleness &amp; in-transit transfer guards.</li>
+      <li><strong>Week 2 — Order, GST Invoice &amp; Credit Note Push (Staging):</strong> Test ₹1 prepaid Razorpay order, COD order, partial refund credit note, and HO→Store delivery challan reconciliation in ERP sandbox.</li>
+      <li><strong>Week 3 — Production Cutover &amp; Monitoring:</strong> Switch <code>LOGIC_ERP_SYNC_ENABLED=true</code> (or vendor connector flag) on production VPS; monitor live health &amp; outbox DLQ inside Admin Portal → <em>Integration &amp; Settings</em>.</li>
+    </ol>
+  </div>
+
+  <table style="margin-top:14px;">
+    <thead>
+      <tr>
+        <th style="width:50%;">Chirasvi Retail Pvt. Ltd. (Website / Owner Sign-Off)</th>
+        <th style="width:50%;">Retail Store Chain Software Vendor (Technical Sign-Off)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td style="height:56px;">
+          <strong>Company:</strong> Chirasvi Retail Private Limited (Dry Fruit Farm)<br/>
+          <strong>VPS Stack:</strong> Docker + PostgreSQL 16 + Redis 7<br/>
+          <strong>Date / Signature:</strong> ___________________________
+        </td>
+        <td style="height:56px;">
+          <strong>Vendor Name / Software:</strong> ______________________<br/>
+          <strong>Technical Contact:</strong> ___________________________<br/>
+          <strong>Date / Signature:</strong> ___________________________
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+</body>
+</html>
