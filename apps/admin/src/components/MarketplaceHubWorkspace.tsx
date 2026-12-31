@@ -523,6 +523,36 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
     }
   };
 
+  const handleBillInInvexa = async (order: OrderDto) => {
+    setBusy(true);
+    const res = await adminFetch<{
+      ok: boolean;
+      record?: { external_number?: string; external_url?: string; channel?: string };
+      error?: { code?: string; message?: string };
+    }>(`/v1/admin/marketplaces/orders/${encodeURIComponent(order.id)}/bill-invexa`, session, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    setBusy(false);
+    if (res.ok && res.data.record?.external_number) {
+      setNotice({
+        kind: "ok",
+        text: `Invexa One billed ${order.channel_name} (${order.external_order_id}) → ${res.data.record.external_number}!`,
+      });
+      void loadOverview();
+    } else if (res.ok) {
+      setNotice({
+        kind: "err",
+        text: `Invexa One rejected (${res.data.error?.code ?? "error"}): ${res.data.error?.message ?? "Rejected"}`,
+      });
+    } else {
+      setNotice({
+        kind: "err",
+        text: `Invexa One rejected (HTTP ${res.status}): ${res.message}`,
+      });
+    }
+  };
+
   const handleLogReturn = async () => {
     if (!retOrderId) {
       setNotice({ kind: "err", text: "Select an order/PO first to log a quarantined return." });
@@ -1614,6 +1644,27 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
                         >
                           <Printer size={13} /> 4×6 {o.order_type === "b2b_po" ? "ASN Label" : "Ship Label"}
                         </a>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleBillInInvexa(o)}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            minHeight: "32px",
+                            padding: "0 10px",
+                            borderRadius: "6px",
+                            border: "none",
+                            backgroundColor: dffColors.brandGold,
+                            color: dffColors.brandNavy,
+                            fontSize: "0.75rem",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <Zap size={13} /> Bill in Invexa One
+                        </button>
                       </>
                     )}
                   </div>

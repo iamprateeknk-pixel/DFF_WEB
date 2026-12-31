@@ -100,6 +100,15 @@ const REQUIRED_OPENAPI_PATHS = [
   "/v1/admin/marketplaces/orders/{id}/label-html",
   "/v1/admin/marketplaces/settlements",
   "/v1/webhooks/marketplaces/{channel}",
+  "/v1/points/balance",
+  "/v1/points/hold",
+  "/v1/points/confirm",
+  "/v1/points/release",
+  "/v1/admin/invexa/status",
+  "/v1/admin/invexa/config",
+  "/v1/admin/invexa/check",
+  "/v1/admin/invexa/parcels/{id}/{action}",
+  "/v1/admin/marketplaces/orders/{id}/bill-invexa",
 ] as const;
 
 describe("OpenAPI 3.1 Contract Completeness (V1.3 Section 17 & Annex 04)", () => {

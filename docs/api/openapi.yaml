@@ -956,3 +956,69 @@ paths:
             enum: [amazon_in, flipkart, meesho, blinkit, swiggy_instamart, zepto, jiomart]
       responses:
         "200": { description: Webhook order/PO ingested idempotently }
+  /v1/points/balance:
+    post:
+      summary: Query real-time unified Store + Website reward points balance from Invexa One (OTP-verified mobile required)
+      responses:
+        "200": { description: Invexa One points balance, usable_points, expiring info & history }
+  /v1/points/hold:
+    post:
+      summary: Hold unified Invexa One reward points for 30 minutes at checkout before payment
+      responses:
+        "200": { description: Held points, value_paise & updated balance }
+  /v1/points/confirm:
+    post:
+      summary: Confirm held Invexa One points after payment capture or COD placement (holds up to 60 days)
+      responses:
+        "200": { description: Confirmed points hold }
+  /v1/points/release:
+    post:
+      summary: Release unused held Invexa One points on payment failure or order cancellation
+      responses:
+        "200": { description: Released points returned to customer balance }
+  /v1/admin/invexa/status:
+    get:
+      summary: Read Invexa One billing mode (live/mock/disabled), per-channel toggles, parcel & return billing records
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Invexa One billing control status }
+  /v1/admin/invexa/config:
+    patch:
+      summary: Toggle INVEXA_BILLING_ENABLED (separate from stock sync) and per-channel Invexa billing switches
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Updated Invexa One billing config }
+  /v1/admin/invexa/check:
+    post:
+      summary: Run Invexa One check call for up to 200 catalogue SKUs to verify HSN & GST rate alignment
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Per-SKU found/HSN/GST verification table }
+  /v1/admin/invexa/parcels/{id}/{action}:
+    post:
+      summary: Execute Invexa One parcel call (ship/retry, delivered, undelivered, or bills refresh)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ship, delivered, undelivered, bills]
+      responses:
+        "200": { description: Invexa One parcel response }
+  /v1/admin/marketplaces/orders/{id}/bill-invexa:
+    post:
+      summary: Send marketplace order/PO to Invexa One Ship call with channel & channel_order_id (no payment_method/points)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Invexa One marketplace invoice record }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -222,7 +222,121 @@ export default function CheckoutPage() {
   const [copiedOrderId, setCopiedOrderId] = useState(false);
   const [codPriorityConfirmed, setCodPriorityConfirmed] = useState(false);
 
+  // Unified Store + Website Reward Points via Invexa One (Guide v2 Section 7)
+  const [customerSessionToken, setCustomerSessionToken] = useState<string | null>(null);
+  const [invexaPoints, setInvexaPoints] = useState<{
+    points_on: boolean;
+    balance: number;
+    point_value_paise: number;
+    usable_points: number;
+    min_points: number;
+  } | null>(null);
+  const [pointsInput, setPointsInput] = useState("100");
+  const [heldPoints, setHeldPoints] = useState<{
+    order_id: string;
+    points: number;
+    value_paise: number;
+    held_until: string;
+  } | null>(null);
+  const [pointsMsg, setPointsMsg] = useState<string | null>(null);
+
   const latestRequestId = useRef(0);
+
+  const fetchInvexaPointsBalance = useCallback(
+    async (tok: string, goodsTotalPaise: number) => {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/v1/points/balance`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-dff-customer-session": tok,
+          },
+          body: JSON.stringify({ goods_total_paise: Math.max(0, goodsTotalPaise) }),
+        });
+        if (!res.ok) return;
+        const body = (await res.json()) as {
+          points_on?: boolean;
+          balance?: number;
+          point_value_paise?: number;
+          usable_points?: number;
+          min_points?: number;
+        };
+        if (body.points_on && typeof body.balance === "number") {
+          setInvexaPoints({
+            points_on: true,
+            balance: body.balance,
+            point_value_paise: body.point_value_paise ?? 100,
+            usable_points: body.usable_points ?? 0,
+            min_points: body.min_points ?? 10,
+          });
+          setPointsInput(String(Math.min(body.usable_points ?? 0, 100)));
+        }
+      } catch {
+        // Offline fallback
+      }
+    },
+    [],
+  );
+
+  const handleHoldInvexaPoints = async () => {
+    if (!customerSessionToken || !invexaPoints) return;
+    setPointsMsg(null);
+    const pts = Math.max(0, Math.floor(Number(pointsInput) || 0));
+    const draftOrderId =
+      heldPoints?.order_id ?? `DFF-${new Date().getUTCFullYear()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const goodsTotal = Math.max(0, totals.subtotalPaise - totals.couponDiscountPaise);
+    const res = await fetch(`${getApiBaseUrl()}/v1/points/hold`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": customerSessionToken,
+      },
+      body: JSON.stringify({
+        order_id: draftOrderId,
+        points: pts,
+        goods_total_paise: goodsTotal,
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      order_id?: string;
+      points?: number;
+      value_paise?: number;
+      held_until?: string;
+      balance?: number;
+      message?: string;
+    };
+    if (res.ok && body.order_id && typeof body.points === "number") {
+      setHeldPoints({
+        order_id: body.order_id,
+        points: body.points,
+        value_paise: body.value_paise ?? body.points * invexaPoints.point_value_paise,
+        held_until: body.held_until ?? "",
+      });
+      setInvexaPoints((prev) => (prev && typeof body.balance === "number" ? { ...prev, balance: body.balance } : prev));
+      setPointsMsg(
+        `Held ${body.points} pts (${formatPaiseToInr(body.value_paise ?? 0)}) for 30 min. GST invoice stays on full value; points reduce amount payable.`,
+      );
+    } else {
+      setPointsMsg(body.message ?? "Unable to hold points right now. You may continue without points.");
+    }
+  };
+
+  const handleReleaseInvexaPoints = async () => {
+    if (!customerSessionToken || !heldPoints) return;
+    const res = await fetch(`${getApiBaseUrl()}/v1/points/release`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-customer-session": customerSessionToken,
+      },
+      body: JSON.stringify({ order_id: heldPoints.order_id }),
+    });
+    if (res.ok) {
+      setHeldPoints(null);
+      setPointsMsg("Released held points back to your unified Store + Website balance.");
+      void fetchInvexaPointsBalance(customerSessionToken, Math.max(0, totals.subtotalPaise - totals.couponDiscountPaise));
+    }
+  };
 
   useEffect(() => {
     try {
@@ -240,6 +354,11 @@ export default function CheckoutPage() {
             setPhone(parsed.verified_mobile);
           }
           if (parsed.token) {
+            setCustomerSessionToken(parsed.token);
+            void fetchInvexaPointsBalance(
+              parsed.token,
+              Math.max(0, totals.subtotalPaise - totals.couponDiscountPaise),
+            );
             void fetch(`${getApiBaseUrl()}/v1/account/profile`, {
               headers: { "x-dff-customer-session": parsed.token },
             })
@@ -256,7 +375,7 @@ export default function CheckoutPage() {
     } catch {
       // Ignore storage read errors
     }
-  }, []);
+  }, [totals.subtotalPaise, totals.couponDiscountPaise, fetchInvexaPointsBalance]);
 
   useEffect(() => {
     const parsedPin = IndianPinSchema.safeParse(pinCode);
@@ -362,6 +481,11 @@ export default function CheckoutPage() {
         setPhone(body.customer.verified_mobile);
       }
       if (body.customer_session_token && cid) {
+        setCustomerSessionToken(body.customer_session_token);
+        void fetchInvexaPointsBalance(
+          body.customer_session_token,
+          Math.max(0, totals.subtotalPaise - totals.couponDiscountPaise),
+        );
         try {
           window.localStorage.setItem(
             CUSTOMER_SESSION_KEY,
@@ -441,6 +565,16 @@ export default function CheckoutPage() {
             payment_method: paymentMethod,
             current_cart_version: cart.version,
             city_state: `${city || "Jaipur"}, ${stateName || "Rajasthan"}`,
+            customer_name: name.trim(),
+            customer_phone: phone.trim(),
+            customer_email: guestEmail.trim() || null,
+            delivery_line1: line1.trim(),
+            delivery_city: city.trim() || "Jaipur",
+            delivery_state: stateName.trim() || "Rajasthan",
+            delivery_pincode: pinCode.trim(),
+            member_phone: verifiedCustomerId ? phone.trim() : null,
+            points_used: heldPoints?.points ?? 0,
+            points_hold_order_id: heldPoints?.order_id ?? null,
           }),
         });
         if (!res.ok) {
@@ -509,6 +643,17 @@ export default function CheckoutPage() {
                       razorpay_signature: resp.razorpay_signature,
                       provider_captured_amount_paise: data.attempt.amount_paise,
                       provider_currency: "INR",
+                      city_state: `${city || "Jaipur"}, ${stateName || "Rajasthan"}`,
+                      customer_name: name.trim(),
+                      customer_phone: phone.trim(),
+                      customer_email: guestEmail.trim() || null,
+                      delivery_line1: line1.trim(),
+                      delivery_city: city.trim() || "Jaipur",
+                      delivery_state: stateName.trim() || "Rajasthan",
+                      delivery_pincode: pinCode.trim(),
+                      member_phone: verifiedCustomerId ? phone.trim() : null,
+                      points_used: heldPoints?.points ?? 0,
+                      points_hold_order_id: heldPoints?.order_id ?? null,
                     }),
                   });
                   if (!verifyRes.ok) {
@@ -605,6 +750,17 @@ export default function CheckoutPage() {
           razorpay_signature: signed.razorpay_signature,
           provider_captured_amount_paise: signed.amount_paise,
           provider_currency: signed.currency,
+          city_state: `${city || "Jaipur"}, ${stateName || "Rajasthan"}`,
+          customer_name: name.trim(),
+          customer_phone: phone.trim(),
+          customer_email: guestEmail.trim() || null,
+          delivery_line1: line1.trim(),
+          delivery_city: city.trim() || "Jaipur",
+          delivery_state: stateName.trim() || "Rajasthan",
+          delivery_pincode: pinCode.trim(),
+          member_phone: verifiedCustomerId ? phone.trim() : null,
+          points_used: heldPoints?.points ?? 0,
+          points_hold_order_id: heldPoints?.order_id ?? null,
         }),
       });
       if (!verifyRes.ok) {
@@ -1472,6 +1628,62 @@ export default function CheckoutPage() {
                     <ShieldCheck size={14} /> Powered by Razorpay (256-bit PCI-DSS)
                   </span>
                 </div>
+                {/* Unified Store + Website Reward Points (Invexa One — Guide v2 Section 7) */}
+                {invexaPoints && invexaPoints.points_on && (
+                  <div
+                    style={{
+                      marginBottom: "14px",
+                      padding: "12px 14px",
+                      borderRadius: "6px",
+                      backgroundColor: dffColors.ivory,
+                      border: `1px solid ${dffColors.brandGold}`,
+                      fontSize: "0.8125rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", marginBottom: "6px" }}>
+                      <strong>
+                        Unified Reward Points (Store + Web): {invexaPoints.balance} pts
+                      </strong>
+                      <span style={{ color: dffColors.sage, fontWeight: 700 }}>
+                        Usable on this order: {invexaPoints.usable_points} pts (1 pt = {formatPaiseToInr(invexaPoints.point_value_paise)})
+                      </span>
+                    </div>
+                    {heldPoints ? (
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <span style={{ color: dffColors.sage, fontWeight: 700 }}>
+                          ✓ {heldPoints.points} pts held (−{formatPaiseToInr(heldPoints.value_paise)} from payment; GST stays on full invoice)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleReleaseInvexaPoints()}
+                          style={{ minHeight: "30px", padding: "0 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                        >
+                          Release Points
+                        </button>
+                      </div>
+                    ) : invexaPoints.usable_points >= invexaPoints.min_points ? (
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                        <input
+                          type="number"
+                          min={invexaPoints.min_points}
+                          max={invexaPoints.usable_points}
+                          value={pointsInput}
+                          onChange={(e) => setPointsInput(e.target.value)}
+                          style={{ width: "110px", minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleHoldInvexaPoints()}
+                          style={{ minHeight: "34px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 700, fontSize: "0.78rem", cursor: "pointer" }}
+                        >
+                          Redeem Points
+                        </button>
+                      </div>
+                    ) : null}
+                    {pointsMsg && <div style={{ marginTop: "6px", fontSize: "0.75rem", color: dffColors.deepNavy }}>{pointsMsg}</div>}
+                  </div>
+                )}
+
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px" }}>
                   <button
                     type="button"

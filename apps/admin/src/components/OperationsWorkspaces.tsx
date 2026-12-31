@@ -498,14 +498,48 @@ export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession
 /* ============================================================================
  * 3. Payments, GST Invoices, Credit Notes, Quotations, Challans & Settlements
  * ============================================================================ */
+interface InvexaStatusPayload {
+  billing_enabled: boolean;
+  mode: "live" | "mock" | "disabled";
+  endpoint_url: string;
+  masked_key: string;
+  channel_billing_enabled: Record<string, boolean>;
+  counts: {
+    billed_parcels: number;
+    needs_attention_parcels: number;
+    held_for_compliance: number;
+    credited_returns: number;
+    dead_lettered: number;
+  };
+  parcels: Array<{
+    key: string;
+    order_id: string;
+    parcel_id: string;
+    channel: string;
+    channel_order_id: string | null;
+    billing_status: string;
+    external_number: string | null;
+    external_url: string | null;
+    total_paise: number;
+    cgst_paise: number;
+    sgst_paise: number;
+    igst_paise: number;
+    hold_for: string[];
+    last_error_message: string | null;
+  }>;
+}
+
 interface FinancePayload {
+  invexa_billing_enabled?: boolean;
   invoices: Array<{
     id: string;
     invoice_number: string;
     order_id: string;
+    issued_by?: "website" | "invexa";
     net_receivable_paise: number;
     snapshot: { grand_total_paise: number; supply_type: string };
   }>;
+  invexa_bills?: InvexaStatusPayload["parcels"];
   credit_notes: Array<{ id: string; credit_note_number: string; refund_amount_paise: number; reason: string }>;
   quotations: Array<{ id: string; quote_number: string; customer_or_company: string; total_paise: number; status: string }>;
   challans: Array<{ id: string; challan_number: string; movement_type: string; destination_summary: string }>;
@@ -514,20 +548,79 @@ interface FinancePayload {
 
 export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
   const [fin, setFin] = useState<FinancePayload | null>(null);
+  const [invexaStatus, setInvexaStatus] = useState<InvexaStatusPayload | null>(null);
+  const [skuCheck, setSkuCheck] = useState<{
+    company: string;
+    ships_from: string;
+    items: Array<{ sku: string; found: boolean; hsn_code?: string; gst_rate_bps?: number }>;
+  } | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [quoteCompany, setQuoteCompany] = useState("Jaipur Heritage Hotels Pvt. Ltd.");
   const [quoteBoxes, setQuoteBoxes] = useState(30);
   const [codOrderId, setCodOrderId] = useState("DFF-2026-00412");
 
   const loadFinance = useCallback(async () => {
-    const res = await adminFetch<FinancePayload>("/v1/admin/finance", session);
+    const [res, invRes] = await Promise.all([
+      adminFetch<FinancePayload>("/v1/admin/finance", session),
+      adminFetch<InvexaStatusPayload>("/v1/admin/invexa/status", session),
+    ]);
     if (res.ok) setFin(res.data);
     else if (res.status === 403) setMsg(`RBAC Denied (403): ${res.message}`);
+    if (invRes.ok) setInvexaStatus(invRes.data);
   }, [session]);
 
   useEffect(() => {
     void loadFinance();
   }, [loadFinance]);
+
+  const toggleInvexaBilling = async (nextEnabled: boolean) => {
+    const res = await adminFetch<InvexaStatusPayload>("/v1/admin/invexa/config", session, {
+      method: "PATCH",
+      body: JSON.stringify({ billing_enabled: nextEnabled }),
+    });
+    if (res.ok) {
+      setInvexaStatus(res.data);
+      setMsg(
+        nextEnabled
+          ? `Invexa One Billing ENABLED (${res.data.mode.toUpperCase()} mode). Separate from stock sync — website stops issuing new local GST invoices.`
+          : "Invexa One Billing DISABLED — website fallback GST invoicing active.",
+      );
+      void loadFinance();
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const toggleInvexaChannel = async (channel: string, enabled: boolean) => {
+    const res = await adminFetch<InvexaStatusPayload>("/v1/admin/invexa/config", session, {
+      method: "PATCH",
+      body: JSON.stringify({ channel_billing_enabled: { [channel]: enabled } }),
+    });
+    if (res.ok) {
+      setInvexaStatus(res.data);
+      setMsg(`Invexa billing for channel '${channel}' ${enabled ? "enabled" : "paused"}.`);
+    } else {
+      setMsg(`Rejected (${res.status}): ${res.message}`);
+    }
+  };
+
+  const runInvexaSkuCheck = async () => {
+    const res = await adminFetch<{
+      ok: boolean;
+      company: string;
+      ships_from: string;
+      items: Array<{ sku: string; found: boolean; hsn_code?: string; gst_rate_bps?: number }>;
+    }>("/v1/admin/invexa/check", session, { method: "POST", body: JSON.stringify({}) });
+    if (res.ok) {
+      setSkuCheck(res.data);
+      const missing = res.data.items.filter((i) => !i.found).length;
+      setMsg(
+        `Invexa One check (${res.data.company}): ${res.data.items.length - missing}/${res.data.items.length} website SKUs verified with HSN & GST rate.`,
+      );
+    } else {
+      setMsg(`Invexa check failed (${res.status}): ${res.message}`);
+    }
+  };
 
   const issueCredit = async (invoiceId: string) => {
     const res = await adminFetch("/v1/admin/finance/credit-notes", session, {
@@ -623,10 +716,12 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
   };
 
   const exportGstr1Csv = () => {
-    const rows = fin?.invoices ?? [];
+    // Section 3: Strictly exclude issued_by='invexa' bills so the same sale is NEVER reported twice!
+    const rows = (fin?.invoices ?? []).filter((inv) => (inv.issued_by ?? "website") === "website");
     const header = [
       "Invoice_Number",
       "Order_ID",
+      "Issued_By",
       "Supply_Type",
       "Grand_Total_INR",
       "Net_Receivable_INR",
@@ -636,6 +731,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
       [
         inv.invoice_number,
         inv.order_id,
+        inv.issued_by ?? "website",
         inv.snapshot.supply_type,
         (inv.snapshot.grand_total_paise / 100).toFixed(2),
         (inv.net_receivable_paise / 100).toFixed(2),
@@ -647,19 +743,194 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `DFF_GSTR1_Invoices_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `DFF_WebsiteOnly_GSTR1_Invoices_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    setMsg(`Exported ${rows.length} immutable GST invoice(s) to GSTR-1 / Tally CSV.`);
+    const skippedInvexa = (fin?.invexa_bills ?? []).filter((b) => b.billing_status === "billed").length;
+    setMsg(
+      `Exported ${rows.length} website-issued GST invoice(s) to GSTR-1 / Tally CSV (${skippedInvexa} Invexa One bill(s) excluded to prevent double reporting).`,
+    );
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+      {/* Invexa One Billing & Unified Points Control Card (Guide v2 Sections 2, 3, 4, 8) */}
+      <div
+        style={{
+          backgroundColor: dffColors.white,
+          border: `2px solid ${invexaStatus?.billing_enabled ? dffColors.sage : dffColors.brandGold}`,
+          borderRadius: "8px",
+          padding: "20px",
+          display: "flex",
+          flexDirection: "column",
+          gap: "12px",
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+          <div>
+            <div style={{ fontSize: "0.72rem", fontWeight: 700, color: dffColors.brandGold, letterSpacing: "0.05em" }}>
+              INVEXA ONE BILLING CONNECTOR (GUIDE V2 • SEPARATE FROM STOCK SYNC)
+            </div>
+            <h2 style={{ margin: "2px 0", fontSize: "1.125rem" }}>
+              Invexa One GST Invoicing &amp; Unified Store+Web Loyalty{" "}
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  padding: "2px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: invexaStatus?.billing_enabled ? "#DCFCE7" : "#FEF3C7",
+                  color: invexaStatus?.billing_enabled ? "#166534" : "#92400E",
+                }}
+              >
+                {(invexaStatus?.mode ?? "disabled").toUpperCase()}
+              </span>
+            </h2>
+            <div style={{ fontSize: "0.78rem", color: dffColors.mutedText }}>
+              Endpoint: <code>{invexaStatus?.endpoint_url ?? "in-process://mock-invexa-one"}</code> • Key:{" "}
+              <code>{invexaStatus?.masked_key ?? "mock-key"}</code> • Billed Parcels:{" "}
+              <strong>{invexaStatus?.counts.billed_parcels ?? 0}</strong> • Needs Attention:{" "}
+              <strong style={{ color: (invexaStatus?.counts.needs_attention_parcels ?? 0) > 0 ? "#B91C1C" : dffColors.sage }}>
+                {invexaStatus?.counts.needs_attention_parcels ?? 0}
+              </strong>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={() => void toggleInvexaBilling(!(invexaStatus?.billing_enabled ?? false))}
+              style={{
+                minHeight: "36px",
+                padding: "0 14px",
+                borderRadius: "6px",
+                border: "none",
+                backgroundColor: invexaStatus?.billing_enabled ? "#DC2626" : dffColors.sage,
+                color: dffColors.white,
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                cursor: "pointer",
+              }}
+            >
+              {invexaStatus?.billing_enabled
+                ? "Disable INVEXA_BILLING_ENABLED"
+                : "Enable INVEXA_BILLING_ENABLED (Mock/Live)"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runInvexaSkuCheck()}
+              style={{
+                minHeight: "36px",
+                padding: "0 14px",
+                borderRadius: "6px",
+                border: `1px solid ${dffColors.brandNavy}`,
+                backgroundColor: dffColors.ivory,
+                color: dffColors.brandNavy,
+                fontWeight: 700,
+                fontSize: "0.8rem",
+                cursor: "pointer",
+              }}
+            >
+              Run Invexa SKU Check (`check`)
+            </button>
+          </div>
+        </div>
+
+        {/* Per-channel billing switches (Guide v2 Page 3 CA advisory) */}
+        {invexaStatus && (
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", fontSize: "0.75rem" }}>
+            <strong>Channels Billed via Invexa:</strong>
+            {Object.entries(invexaStatus.channel_billing_enabled).map(([ch, on]) => (
+              <label
+                key={ch}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 8px",
+                  borderRadius: "6px",
+                  backgroundColor: on ? "#ECFDF5" : dffColors.ivory,
+                  border: `1px solid ${on ? "#10B981" : dffColors.border}`,
+                  cursor: "pointer",
+                  fontWeight: 600,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={(e) => void toggleInvexaChannel(ch, e.target.checked)}
+                />
+                {ch}
+              </label>
+            ))}
+          </div>
+        )}
+
+        {/* SKU Check Verification Results */}
+        {skuCheck && (
+          <div style={{ padding: "10px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, fontSize: "0.75rem" }}>
+            <strong>
+              Invexa SKU Check ({skuCheck.company} • Ships from: {skuCheck.ships_from}):
+            </strong>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "6px" }}>
+              {skuCheck.items.map((it) => (
+                <span
+                  key={it.sku}
+                  style={{
+                    padding: "3px 8px",
+                    borderRadius: "4px",
+                    backgroundColor: it.found ? "#DCFCE7" : "#FEE2E2",
+                    color: it.found ? "#166534" : "#991B1B",
+                    fontWeight: 600,
+                  }}
+                >
+                  {it.sku}: {it.found ? `✓ HSN ${it.hsn_code} (${(it.gst_rate_bps ?? 0) / 100}%)` : "✗ MISSING"}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Invexa-Issued Bills (Excluded from Website GSTR-1 Export!) */}
+        {(fin?.invexa_bills?.length ?? 0) > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <strong style={{ fontSize: "0.82rem" }}>
+              Invexa-Issued Bills ({fin!.invexa_bills!.length}) — Excluded from Website GSTR-1 CSV to Prevent Double Reporting
+            </strong>
+            {fin!.invexa_bills!.map((b) => (
+              <div
+                key={b.key}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "6px",
+                  backgroundColor: "#ECFDF5",
+                  border: "1px solid #A7F3D0",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  fontSize: "0.78rem",
+                }}
+              >
+                <span>
+                  <strong>{b.external_number ?? b.billing_status.toUpperCase()}</strong> ({b.channel}
+                  {b.channel_order_id ? ` • ${b.channel_order_id}` : ""} • Order {b.order_id} / {b.parcel_id}) —{" "}
+                  {formatPaiseToInr(b.total_paise)}
+                </span>
+                {b.external_url && (
+                  <a href={b.external_url} target="_blank" rel="noreferrer" style={{ fontWeight: 700, color: dffColors.brandNavy }}>
+                    Open Invexa PDF
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "8px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
             <FileText size={18} color={dffColors.brandNavy} />
-            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Immutable GST Invoices &amp; Bounded Credit Notes (T13)</h2>
+            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Website-Issued GST Invoices &amp; Credit Notes (Legacy / Fallback)</h2>
           </div>
           <button
             type="button"
@@ -676,7 +947,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
               cursor: "pointer",
             }}
           >
-            Export GSTR-1 / Tally CSV
+            Export Website-Only GSTR-1 / Tally CSV
           </button>
         </div>
         {msg && <div style={{ marginBottom: "10px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{msg}</div>}
@@ -684,7 +955,8 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
           {(fin?.invoices ?? []).map((inv) => (
             <div key={inv.id} style={{ padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", fontSize: "0.8125rem" }}>
               <div>
-                <strong>{inv.invoice_number}</strong> (Order {inv.order_id} • {inv.snapshot.supply_type})
+                <strong>{inv.invoice_number}</strong> (Order {inv.order_id} • {inv.snapshot.supply_type} •{" "}
+                <code>issued_by={inv.issued_by ?? "website"}</code>)
                 <div style={{ color: dffColors.mutedText }}>
                   Invoiced: {formatPaiseToInr(inv.snapshot.grand_total_paise)} • Net Receivable: {formatPaiseToInr(inv.net_receivable_paise)}
                 </div>

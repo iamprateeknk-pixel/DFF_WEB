@@ -18,6 +18,7 @@ import { DurableOutboxWorker } from "./modules/integration-hub/outbox-worker.js"
 import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
 import { MultiCourierOrchestrator } from "./integrations/couriers/index.js";
+import { InvexaBillingService } from "./integrations/invexa/index.js";
 import { MarketplaceHubService } from "./modules/marketplace/index.js";
 import { createStaffPrincipalResolver } from "./security/staff-auth.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
@@ -674,6 +675,16 @@ growthAnalytics.registerAbandonedCart({
 
 const outbox = new DurableOutboxWorker();
 const audit = new AuditTrailService();
+const invexaBilling = new InvexaBillingService({
+  // Section 2: Separate switch for billing — NEVER tie to LOGIC_ERP_SYNC_ENABLED / INVEXA_SYNC_ENABLED!
+  billingEnabled: process.env.INVEXA_BILLING_ENABLED === "true",
+  invexaUrl: process.env.INVEXA_URL,
+  invexaKey: process.env.INVEXA_KEY,
+  outbox,
+});
+// Section 3 & Test #12: Legacy orders already invoiced by website stay with website forever!
+invexaBilling.markLegacyWebsiteOrder("DFF-2026-00412");
+
 const marketplaceHub = new MarketplaceHubService({
   catalogue,
   inventory,
@@ -968,6 +979,18 @@ integrationHub.register(
     credentialValue: process.env.LOGIC_ERP_API_KEY,
   }),
 );
+integrationHub.register(
+  new ConfigurableProviderAdapter({
+    provider: "invexa",
+    mode:
+      invexaBilling.getMode() === "live"
+        ? "live"
+        : invexaBilling.getMode() === "mock"
+          ? "sandbox"
+          : "disabled",
+    credentialValue: process.env.INVEXA_KEY,
+  }),
+);
 
 const corsOrigins = [
   ...(process.env.STORE_CORS ?? "http://localhost:3000,http://127.0.0.1:3000").split(","),
@@ -997,6 +1020,7 @@ const server = createCommerceFacadeServer({
   pgRepository,
   courierOrchestrator,
   marketplaceHub,
+  invexaBilling,
   courierPolicies,
   shiprocketWebhookToken: process.env.SHIPROCKET_WEBHOOK_TOKEN ?? "local-dev-shiprocket-webhook",
   razorpaySandboxSecret: razorpaySecret,

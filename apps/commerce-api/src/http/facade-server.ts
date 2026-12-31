@@ -57,8 +57,22 @@ export interface ConfirmedOrderRecord {
   attempt_id: string;
   payment_method: "prepaid" | "cod";
   payment_status: string;
+  razorpay_payment_id?: string | null;
   amount_paise: number;
   tracking_token: string;
+  channel?: string;
+  channel_order_id?: string | null;
+  issued_by?: "website" | "invexa";
+  member_phone?: string | null;
+  points_used?: number;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_email?: string | null;
+  delivery_line1?: string;
+  delivery_city?: string;
+  delivery_state?: string;
+  delivery_pincode?: string;
+  buyer_gstin?: string | null;
   created_at: string;
 }
 
@@ -83,6 +97,7 @@ export interface FacadeDeps {
   pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
   courierOrchestrator?: import("../integrations/couriers/multi-courier-orchestrator.js").MultiCourierOrchestrator;
   marketplaceHub?: import("../modules/marketplace/marketplace-hub-service.js").MarketplaceHubService;
+  invexaBilling?: import("../integrations/invexa/invexa-billing-service.js").InvexaBillingService;
   courierPolicies?: CourierPolicyRule[];
   shiprocketWebhookToken?: string;
   razorpaySandboxSecret?: string;
@@ -123,6 +138,9 @@ function buildSecurityHeaders(
     headers["Access-Control-Allow-Methods"] = "GET,POST,PATCH,DELETE,OPTIONS";
     headers["Access-Control-Allow-Headers"] =
       "Content-Type,x-dff-cart-owner,x-dff-customer-session,x-dff-staff-token,x-dff-staff-role,x-dff-staff-mfa,x-dff-staff-id,x-dff-staff-locations,x-razorpay-signature,x-api-key";
+    if (req.headers["access-control-request-private-network"] === "true") {
+      headers["Access-Control-Allow-Private-Network"] = "true";
+    }
   }
   return headers;
 }
@@ -233,12 +251,27 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
     paymentMethod: "prepaid" | "cod";
     paymentStatus: string;
     amountPaise: number;
+    razorpayPaymentId?: string | null;
     cityState?: string;
+    memberPhone?: string | null;
+    pointsUsed?: number;
+    pointsHoldOrderId?: string | null;
+    customerName?: string;
+    customerPhone?: string;
+    customerEmail?: string | null;
+    deliveryLine1?: string;
+    deliveryCity?: string;
+    deliveryState?: string;
+    deliveryPincode?: string;
+    buyerGstin?: string | null;
   }): ConfirmedOrderRecord => {
     const existing = [...orders.values()].find((o) => o.attempt_id === params.attemptId);
     if (existing) return existing;
 
-    const orderId = `DFF-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`;
+    const invexaActive = Boolean(deps.invexaBilling?.isBillingEnabled());
+    const orderId =
+      params.pointsHoldOrderId?.trim() ||
+      `DFF-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`;
     const parcelId = `PCL-${orderId}`;
     deps.tracking.registerParcel({
       parcel_id: parcelId,
@@ -252,7 +285,16 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       Date.now() + 30 * 24 * 60 * 60 * 1000,
     );
 
-    if (deps.finance) {
+    if (invexaActive) {
+      // Section 3: Stop making local GST invoices at order confirmation when Invexa One bills at ship time.
+      // Section 7: Confirm any held Invexa reward points (keeps hold up to 60 days until parcel ships).
+      if ((params.pointsUsed ?? 0) > 0 && deps.invexaBilling) {
+        void deps.invexaBilling.confirmPoints(orderId);
+      }
+      if (deps.finance && params.paymentMethod === "cod") {
+        deps.finance.setCodOrderDue(orderId);
+      }
+    } else if (deps.finance) {
       const issuedInv = deps.finance.issueGstInvoice({
         order_id: orderId,
         fiscal_year: "FY26-27",
@@ -270,6 +312,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           },
         ],
       });
+      deps.invexaBilling?.markLegacyWebsiteOrder(orderId);
       if (deps.pgRepository) {
         const seqMatch = /\/(\d+)$/.exec(issuedInv.invoice_number);
         void deps.pgRepository
@@ -299,7 +342,8 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       });
     }
 
-    if (deps.loyalty && params.ownerId && params.ownerId !== "guest") {
+    // Section 7: Keep local dff_loyalty_ledger switched off when Invexa One owns unified reward points!
+    if (!invexaActive && deps.loyalty && params.ownerId && params.ownerId !== "guest") {
       const earnedPts = Math.max(1, Math.floor(params.amountPaise / 10000));
       const appended = deps.loyalty.append({
         customer_id: params.ownerId,
@@ -367,8 +411,22 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       attempt_id: params.attemptId,
       payment_method: params.paymentMethod,
       payment_status: params.paymentStatus,
+      razorpay_payment_id: params.razorpayPaymentId ?? null,
       amount_paise: params.amountPaise,
       tracking_token: trackingToken,
+      channel: "website",
+      channel_order_id: null,
+      issued_by: invexaActive ? "invexa" : "website",
+      member_phone: params.memberPhone ?? null,
+      points_used: params.pointsUsed ?? 0,
+      customer_name: params.customerName ?? "DFF Customer",
+      customer_phone: params.customerPhone ?? params.memberPhone ?? "9829012345",
+      customer_email: params.customerEmail ?? null,
+      delivery_line1: params.deliveryLine1 ?? "MI Road, Jaipur",
+      delivery_city: params.deliveryCity ?? "Jaipur",
+      delivery_state: params.deliveryState ?? "Rajasthan",
+      delivery_pincode: params.deliveryPincode ?? "302001",
+      buyer_gstin: params.buyerGstin ?? null,
       created_at: new Date().toISOString(),
     };
     orders.set(orderId, record);
@@ -642,6 +700,18 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             paymentStatus: resAttempt.attempt.payment_status,
             amountPaise: resAttempt.attempt.amount_paise,
             cityState: typeof body.city_state === "string" ? body.city_state : undefined,
+            memberPhone: typeof body.member_phone === "string" ? body.member_phone : null,
+            pointsUsed: typeof body.points_used === "number" ? body.points_used : 0,
+            pointsHoldOrderId:
+              typeof body.points_hold_order_id === "string" ? body.points_hold_order_id : null,
+            customerName: typeof body.customer_name === "string" ? body.customer_name : undefined,
+            customerPhone: typeof body.customer_phone === "string" ? body.customer_phone : undefined,
+            customerEmail: typeof body.customer_email === "string" ? body.customer_email : null,
+            deliveryLine1: typeof body.delivery_line1 === "string" ? body.delivery_line1 : undefined,
+            deliveryCity: typeof body.delivery_city === "string" ? body.delivery_city : undefined,
+            deliveryState: typeof body.delivery_state === "string" ? body.delivery_state : undefined,
+            deliveryPincode: typeof body.delivery_pincode === "string" ? body.delivery_pincode : undefined,
+            buyerGstin: typeof body.buyer_gstin === "string" ? body.buyer_gstin : null,
           });
         }
         const rawKeyId = (process.env.RAZORPAY_KEY_ID ?? "").trim();
@@ -673,6 +743,10 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           provider_currency: String(body.provider_currency ?? "INR"),
         });
         if (!verifyRes.ok) {
+          // Section 7: Release held points on payment failure!
+          if (typeof body.points_hold_order_id === "string" && deps.invexaBilling?.isBillingEnabled()) {
+            void deps.invexaBilling.releasePoints(body.points_hold_order_id);
+          }
           const status = verifyRes.code === "ATTEMPT_NOT_FOUND" ? 404 : 422;
           err(status, verifyRes.code, `Payment verification failed: ${verifyRes.code}`, false);
           return;
@@ -685,6 +759,19 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             paymentMethod: verifyRes.attempt.payment_method,
             paymentStatus: verifyRes.attempt.payment_status,
             amountPaise: verifyRes.attempt.amount_paise,
+            razorpayPaymentId: String(body.razorpay_payment_id ?? ""),
+            memberPhone: typeof body.member_phone === "string" ? body.member_phone : null,
+            pointsUsed: typeof body.points_used === "number" ? body.points_used : 0,
+            pointsHoldOrderId:
+              typeof body.points_hold_order_id === "string" ? body.points_hold_order_id : null,
+            customerName: typeof body.customer_name === "string" ? body.customer_name : undefined,
+            customerPhone: typeof body.customer_phone === "string" ? body.customer_phone : undefined,
+            customerEmail: typeof body.customer_email === "string" ? body.customer_email : null,
+            deliveryLine1: typeof body.delivery_line1 === "string" ? body.delivery_line1 : undefined,
+            deliveryCity: typeof body.delivery_city === "string" ? body.delivery_city : undefined,
+            deliveryState: typeof body.delivery_state === "string" ? body.delivery_state : undefined,
+            deliveryPincode: typeof body.delivery_pincode === "string" ? body.delivery_pincode : undefined,
+            buyerGstin: typeof body.buyer_gstin === "string" ? body.buyer_gstin : null,
           });
         }
         json(200, { status: verifyRes.status, attempt: verifyRes.attempt, order }, "private, no-store");
@@ -995,6 +1082,65 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
               .slice(0, 10),
           });
         }
+
+        // Section 5: When INVEXA_BILLING_ENABLED=true, send Ship call after AWB assignment (before /handover)
+        let invexaBillingResult: unknown = null;
+        if (
+          deps.invexaBilling?.isBillingEnabled() &&
+          !deps.invexaBilling.isLegacyWebsiteOrder(assigned.record.order_id) &&
+          assigned.record.parcel_id
+        ) {
+          const linkedOrder = orders.get(assigned.record.order_id);
+          const unitPrice = Number(body.order_total_paise ?? linkedOrder?.amount_paise ?? 162500);
+          const qty = Math.max(1, assigned.record.expected_qty);
+          const perPackPrice = Math.round(unitPrice / qty);
+          const payMethod =
+            linkedOrder?.payment_method ?? (body.payment_method === "cod" ? "cod" : "prepaid");
+          const shipCall = await deps.invexaBilling.billShipment({
+            order_id: assigned.record.order_id,
+            parcel_id: assigned.record.parcel_id,
+            ordered_at: linkedOrder?.created_at ?? new Date().toISOString(),
+            payment_method: payMethod,
+            ...(payMethod === "prepaid"
+              ? {
+                  payment_id:
+                    linkedOrder?.razorpay_payment_id ||
+                    (typeof body.payment_id === "string" && body.payment_id.startsWith("pay_")
+                      ? body.payment_id
+                      : `pay_DFF${assigned.record.order_id.replace(/[^A-Za-z0-9]/g, "").slice(-10)}`),
+                }
+              : {}),
+            customer: {
+              name: String(body.recipient_name ?? linkedOrder?.customer_name ?? "DFF Customer"),
+              phone: String(body.recipient_phone ?? linkedOrder?.customer_phone ?? "9829012345"),
+              email: linkedOrder?.customer_email ?? null,
+              line1: String(body.address_line1 ?? linkedOrder?.delivery_line1 ?? "MI Road, Jaipur"),
+              line2: "",
+              city: String(body.delivery_city ?? linkedOrder?.delivery_city ?? "Jaipur"),
+              state: String(body.delivery_state ?? linkedOrder?.delivery_state ?? "Rajasthan"),
+              pincode: String(body.delivery_pin ?? linkedOrder?.delivery_pincode ?? "302001"),
+              gstin: linkedOrder?.buyer_gstin ?? (typeof body.buyer_gstin === "string" ? body.buyer_gstin : null),
+            },
+            carrier: matchedPolicy?.service_name ?? serviceId,
+            awb: resolvedAwb,
+            lines: [
+              {
+                line_id: "L1",
+                sku: assigned.record.expected_sku,
+                qty,
+                unit_price_paise: perPackPrice,
+                allocated_discount_paise: 0,
+              },
+            ],
+            ...(linkedOrder?.member_phone ? { member_phone: linkedOrder.member_phone } : {}),
+            ...(linkedOrder?.points_used ? { points_used: linkedOrder.points_used } : {}),
+            shipping_paise: 0,
+            cod_fee_paise: 0,
+            grand_total_paise: perPackPrice * qty,
+          });
+          invexaBillingResult = shipCall.record;
+        }
+
         deps.audit?.record({
           actor_id: principal.id,
           actor_realm: "staff",
@@ -1005,6 +1151,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             fulfillment: assigned.record,
             shipment: shipmentInfo,
             pickup: pickupInfo,
+            invexa_billing: invexaBillingResult,
           },
         });
         json(
@@ -1013,6 +1160,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             fulfillment: assigned.record,
             shipment: shipmentInfo,
             pickup: pickupInfo,
+            invexa_billing: invexaBillingResult,
           },
           "private, no-store",
         );

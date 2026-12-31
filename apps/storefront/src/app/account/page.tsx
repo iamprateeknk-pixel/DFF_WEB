@@ -81,7 +81,18 @@ interface AccountProfilePayload {
     };
   }>;
   loyalty: {
+    source?: "invexa" | "local";
     balance_points: number;
+    invexa?: {
+      points_on: boolean;
+      balance: number;
+      point_value_paise: number;
+      balance_value_paise: number;
+      min_points: number;
+      max_share_bps: number;
+      usable_points: number;
+      expiring: { points: number; on: string } | null;
+    } | null;
     entries: Array<{
       id: string;
       type: string;
@@ -555,7 +566,7 @@ export default function AccountPage() {
                         <div style={{ color: dffColors.mutedText }}>
                           {ord.payment_method.toUpperCase()} • {ord.payment_status}
                         </div>
-                        {inv && (
+                        {inv ? (
                           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "6px" }}>
                             <span style={{ color: dffColors.sage, fontWeight: 600 }}>
                               <FileText size={12} style={{ verticalAlign: "middle" }} /> GST Invoice:{" "}
@@ -582,6 +593,10 @@ export default function AccountPage() {
                               <Printer size={12} /> View / Print GST Invoice
                             </button>
                           </div>
+                        ) : (
+                          <div style={{ marginTop: "6px", fontSize: "0.75rem", color: dffColors.mutedText }}>
+                            Order Summary only — GST Tax Invoice will appear here once packed &amp; billed by Invexa One.
+                          </div>
                         )}
                         <div style={{ marginTop: "6px" }}>
                           <Link
@@ -598,15 +613,27 @@ export default function AccountPage() {
               )}
             </section>
 
-            {/* 3. Loyalty Points Ledger */}
+            {/* 3. Unified Loyalty Points Ledger (Invexa One Store + Website Real-Time Balance — Guide v2 Sec 7) */}
             <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px" }}>
-                <Award size={18} color={dffColors.brandGold} /> Loyalty Points Balance:{" "}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px", flexWrap: "wrap" }}>
+                <Award size={18} color={dffColors.brandGold} /> Reward Points Balance:{" "}
                 <span>{profileData?.loyalty.balance_points ?? 0} pts</span>
+                {profileData?.loyalty.invexa && (
+                  <span style={{ fontSize: "0.75rem", padding: "2px 8px", borderRadius: "999px", backgroundColor: "#EEF5EF", color: dffColors.sage }}>
+                    Worth {formatPaiseToInr(profileData.loyalty.invexa.balance_value_paise)} • Store + Web Live
+                  </span>
+                )}
               </div>
               <p style={{ margin: "0 0 8px", fontSize: "0.8125rem", color: dffColors.mutedText }}>
-                Append-only earn, redeem, and return-reversal ledger linked to verified orders.
+                {profileData?.loyalty.source === "invexa"
+                  ? "One unified balance powered by Invexa One — points earned at any of our 6 Jaipur/Jodhpur stores can be redeemed here immediately (and vice versa)."
+                  : "Append-only earn, redeem, and return-reversal ledger linked to verified orders."}
               </p>
+              {profileData?.loyalty.invexa?.expiring && (
+                <div style={{ marginBottom: "8px", padding: "6px 10px", borderRadius: "6px", backgroundColor: "#FFFBEB", border: "1px solid #F59E0B", color: "#92400E", fontSize: "0.75rem", fontWeight: 600 }}>
+                  Expiring soon: {profileData.loyalty.invexa.expiring.points} pts on {profileData.loyalty.invexa.expiring.on}
+                </div>
+              )}
               {profileData && profileData.loyalty.entries.length > 0 && (
                 <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8125rem" }}>
                   {profileData.loyalty.entries.map((e) => (

@@ -7,6 +7,11 @@ import type { ProductRecord } from "../modules/catalogue/catalogue-service.js";
 import type { PromotionPlacement, PromotionRule } from "../modules/promotion/promotion-engine.js";
 import { filterEligibleCouriers, type ProviderCourierQuote } from "../modules/fulfillment/courier-policy.js";
 import { isValidMarketplaceChannel } from "../modules/marketplace/marketplace-hub-service.js";
+import {
+  mapMarketplaceCodeToInvexaChannel,
+  type InvexaChannel,
+  type InvexaRefundMethod,
+} from "../integrations/invexa/index.js";
 import type { FacadeDeps, ConfirmedOrderRecord, ServerCartRecord } from "./facade-server.js";
 
 export interface ExtendedRouteContext {
@@ -261,6 +266,74 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       return true;
     }
 
+    // Section 3 & 6: When Invexa One owns billing for this order, return Order Summary before ship
+    // or fetch live bills (invoice + all credit notes including staff-made ones) after ship!
+    const invexaParcels = deps.invexaBilling?.listParcelBillingsByOrder(orderId) ?? [];
+    const billedInvexa = invexaParcels.find((p) => p.billing_status === "billed" && p.external_number);
+    if (billedInvexa && deps.invexaBilling) {
+      const freshBills = await deps.invexaBilling.fetchBills(orderId, billedInvexa.parcel_id);
+      const updatedRec = deps.invexaBilling.getParcelBilling(orderId, billedInvexa.parcel_id) ?? billedInvexa;
+      const billsList =
+        freshBills.ok && "bills" in freshBills.answer ? freshBills.answer.bills : updatedRec.bills;
+      json(
+        200,
+        {
+          document_kind: "invexa_tax_invoice",
+          issued_by: "invexa",
+          invoice: {
+            id: updatedRec.key,
+            invoice_number: updatedRec.external_number,
+            external_number: updatedRec.external_number,
+            external_url: updatedRec.external_url,
+            order_id: orderId,
+            issued_at: updatedRec.invoice_date ?? updatedRec.updated_at,
+            issued_by: "invexa",
+            snapshot: {
+              supply_type: updatedRec.igst_paise > 0 ? "inter_state" : "intra_state",
+              taxable_total_paise: updatedRec.taxable_paise,
+              cgst_total_paise: updatedRec.cgst_paise,
+              sgst_total_paise: updatedRec.sgst_paise,
+              igst_total_paise: updatedRec.igst_paise,
+              tax_total_paise:
+                updatedRec.cgst_paise + updatedRec.sgst_paise + updatedRec.igst_paise,
+              grand_total_paise: updatedRec.total_paise,
+            },
+          },
+          bills: billsList,
+        },
+        "private, no-store",
+      );
+      return true;
+    }
+
+    if (
+      deps.invexaBilling?.isBillingEnabled() &&
+      !deps.invexaBilling.isLegacyWebsiteOrder(orderId) &&
+      !deps.finance.getInvoiceByOrderId(orderId)
+    ) {
+      // Section 3: Before shipping, show an order summary that is NOT called an invoice.
+      json(
+        200,
+        {
+          document_kind: "order_summary",
+          issued_by: "invexa",
+          note: "Order summary only (not a GST Tax Invoice). Invexa One issues your official GST Tax Invoice when your parcel is packed & ready to ship.",
+          order_summary: {
+            order_id: order.order_id,
+            payment_method: order.payment_method,
+            payment_status: order.payment_status,
+            amount_paise: order.amount_paise,
+            points_used: order.points_used ?? 0,
+            created_at: order.created_at,
+          },
+          invoice: null,
+          bills: [],
+        },
+        "private, no-store",
+      );
+      return true;
+    }
+
     let invoice = deps.finance.getInvoiceByOrderId(orderId);
     if (!invoice) {
       invoice = deps.finance.issueGstInvoice({
@@ -281,7 +354,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         ],
       });
     }
-    json(200, { invoice }, "private, no-store");
+    json(200, { document_kind: "website_tax_invoice", issued_by: "website", invoice }, "private, no-store");
     return true;
   }
 
@@ -336,8 +409,24 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         (p.verified_mobile && o.owner_id === p.verified_mobile) ||
         (p.verified_email && o.owner_id === p.verified_email),
     );
-    const loyaltyBalance = deps.loyalty ? deps.loyalty.getBalance(p.customer_id) : 0;
-    const loyaltyEntries = deps.loyalty ? deps.loyalty.getCustomerLedger(p.customer_id) : [];
+    let loyaltyBalance = deps.loyalty ? deps.loyalty.getBalance(p.customer_id) : 0;
+    let loyaltyEntries: readonly unknown[] = deps.loyalty ? deps.loyalty.getCustomerLedger(p.customer_id) : [];
+    let invexaLoyalty: unknown = null;
+    if (deps.invexaBilling?.isBillingEnabled() && p.verified_mobile) {
+      // Section 7: Query Invexa One in real time — single balance across Website & all 6 Stores!
+      const ptsRes = await deps.invexaBilling.getPointsBalance(p.verified_mobile);
+      if (ptsRes.ok && "balance" in ptsRes.answer) {
+        loyaltyBalance = ptsRes.answer.balance;
+        invexaLoyalty = ptsRes.answer;
+        loyaltyEntries = ptsRes.answer.history.map((h, i) => ({
+          id: `invx_pt_${i}`,
+          type: h.type,
+          delta_points: h.type === "redeem" || h.type === "take_back" || h.type === "expire" ? -h.points : h.points,
+          reference_key: `Invexa One (${h.type})`,
+          created_at: h.at,
+        }));
+      }
+    }
     const tickets = deps.support ? deps.support.listTickets(p.customer_id) : [];
     const invoices = deps.finance
       ? customerOrders
@@ -351,7 +440,12 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         customer: p,
         orders: customerOrders,
         invoices,
-        loyalty: { balance_points: loyaltyBalance, entries: loyaltyEntries },
+        loyalty: {
+          source: invexaLoyalty ? "invexa" : "local",
+          balance_points: loyaltyBalance,
+          entries: loyaltyEntries,
+          invexa: invexaLoyalty,
+        },
         tickets,
       },
       "private, no-store",
@@ -719,12 +813,26 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       err(403, "FORBIDDEN_BRANCH", "Cross-branch fulfillment access denied.", false);
       return true;
     }
+    const fulfillments = deps.warehouse.listFulfillments(locationFilter).map((f) => {
+      const invexaRec = f.parcel_id
+        ? deps.invexaBilling?.getParcelBilling(f.order_id, f.parcel_id) ?? null
+        : deps.invexaBilling?.listParcelBillingsByOrder(f.order_id)[0] ?? null;
+      return {
+        ...f,
+        invexa_billing: invexaRec,
+      };
+    });
+    const returnsList = deps.warehouse.listReturns().map((r) => ({
+      ...r,
+      invexa_return: deps.invexaBilling?.getReturnBilling(r.return_id) ?? null,
+    }));
     json(
       200,
       {
-        fulfillments: deps.warehouse.listFulfillments(locationFilter),
+        invexa_billing_enabled: Boolean(deps.invexaBilling?.isBillingEnabled()),
+        fulfillments,
         parcels: deps.tracking.listAllParcels(),
-        returns: deps.warehouse.listReturns(),
+        returns: returnsList,
       },
       "private, no-store",
     );
@@ -802,6 +910,19 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         return true;
       }
     } else if (stage === "handover") {
+      if (deps.invexaBilling?.isBillingEnabled()) {
+        const parcelKeyId = existing.parcel_id ?? `PCL-${existing.order_id}`;
+        const gate = deps.invexaBilling.canHandoverParcel(existing.order_id, parcelKeyId);
+        if (!gate.allowed) {
+          err(
+            409,
+            gate.hold_for?.length ? "INVEXA_HOLD_FOR_PENDING" : "INVEXA_BILLING_REQUIRED",
+            gate.reason ?? "Handover locked until parcel is billed in Invexa One and hold_for is empty.",
+            false,
+          );
+          return true;
+        }
+      }
       const ok = deps.warehouse.confirmManifestHandover(id);
       if (!ok) {
         err(409, "AWB_REQUIRED_BEFORE_HANDOVER", "Eligible AWB must be assigned before handover.", false);
@@ -925,6 +1046,53 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       err(404, "RETURN_CASE_NOT_FOUND", "Quarantined return case not found.", false);
       return true;
     }
+
+    // Section 6: Send Return call to Invexa One ONLY after warehouse QC decision (never while quarantined!).
+    // Legacy orders invoiced by website stay with website (Test #12).
+    let invexaReturnResult: unknown = null;
+    if (
+      deps.invexaBilling?.isBillingEnabled() &&
+      !deps.invexaBilling.isLegacyWebsiteOrder(resolved.order_id)
+    ) {
+      const billedParcel = deps.invexaBilling.listParcelBillingsByOrder(resolved.order_id)[0];
+      if (billedParcel && billedParcel.billing_status === "billed") {
+        const linkedOrder = orders.get(resolved.order_id);
+        const defaultRefundMethod: InvexaRefundMethod =
+          billedParcel.channel !== "website"
+            ? "marketplace"
+            : linkedOrder?.payment_method === "cod"
+              ? "upi"
+              : "razorpay";
+        const refundMethodRaw = String(body.refund_method ?? defaultRefundMethod);
+        const refundMethod: InvexaRefundMethod = (
+          ["razorpay", "upi", "bank", "none", "marketplace"].includes(refundMethodRaw)
+            ? refundMethodRaw
+            : defaultRefundMethod
+        ) as InvexaRefundMethod;
+
+        const retCall = await deps.invexaBilling.billReturn({
+          return_id: resolved.return_id,
+          order_id: resolved.order_id,
+          parcel_id: billedParcel.parcel_id,
+          reason: resolved.qc_notes ?? "Customer return after warehouse QC",
+          refund_method: refundMethod,
+          ...(typeof body.refund_reference === "string" && body.refund_reference.trim()
+            ? { refund_reference: body.refund_reference.trim() }
+            : refundMethod === "upi" || refundMethod === "bank"
+              ? { refund_reference: `UTR${resolved.return_id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}` }
+              : {}),
+          lines: [
+            {
+              line_id: String(body.line_id ?? "L1"),
+              qty: resolved.quantity,
+              condition: disposition === "qc_approved_restock" ? "good" : "damaged",
+            },
+          ],
+        });
+        invexaReturnResult = retCall.record;
+      }
+    }
+
     deps.audit?.record({
       actor_id: principal.id,
       actor_realm: "staff",
@@ -932,9 +1100,9 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       resource_type: "return_case",
       resource_id: returnId,
       reason: resolved.qc_notes,
-      after: resolved,
+      after: { return_case: resolved, invexa_return: invexaReturnResult },
     });
-    json(200, { return_case: resolved }, "private, no-store");
+    json(200, { return_case: resolved, invexa_return: invexaReturnResult }, "private, no-store");
     return true;
   }
 
@@ -1080,10 +1248,14 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
     json(
       200,
       {
+        invexa_billing_enabled: Boolean(deps.invexaBilling?.isBillingEnabled()),
         invoices: deps.finance.listInvoices().map((inv) => ({
           ...inv,
+          issued_by: inv.issued_by ?? "website",
           net_receivable_paise: deps.finance!.getNetReceivablePaise(inv.id),
         })),
+        invexa_bills: deps.invexaBilling?.listAllParcelBillings() ?? [],
+        invexa_returns: deps.invexaBilling?.listAllReturnBillings() ?? [],
         credit_notes: deps.finance.listCreditNotes(),
         quotations: deps.finance.listQuotations(),
         challans: deps.finance.listDeliveryChallans(),
@@ -2299,6 +2471,366 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       return true;
     }
     json(200, { received: true, ...ingested }, "private, no-store");
+    return true;
+  }
+
+  // =========================================================================
+  // H. Invexa One Billing & Unified Store+Website Reward Points (Guide v2)
+  // =========================================================================
+
+  // --- Customer Real-Time Unified Reward Points (Requires Verified Mobile OTP!) ---
+  if (method === "POST" && path === "/v1/points/balance" && deps.invexaBilling) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    if (!auth.profile.verified_mobile) {
+      err(422, "MOBILE_VERIFICATION_REQUIRED", "Verify your mobile number by OTP before viewing or using reward points.", false);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const goodsTotal =
+      body.goods_total_paise !== undefined ? Number(body.goods_total_paise) : undefined;
+    const resPts = await deps.invexaBilling.getPointsBalance(
+      auth.profile.verified_mobile,
+      goodsTotal,
+    );
+    json(resPts.ok ? 200 : resPts.status || 502, resPts.answer, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/points/hold" && deps.invexaBilling) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    if (!auth.profile.verified_mobile) {
+      err(422, "MOBILE_VERIFICATION_REQUIRED", "Verify your mobile number by OTP before holding points.", false);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const orderId = String(body.order_id ?? `DFF-${new Date().getUTCFullYear()}-${randomUUID().slice(0, 6).toUpperCase()}`);
+    const points = Number(body.points ?? 0);
+    const goodsTotalPaise = Number(body.goods_total_paise ?? 0);
+    const resHold = await deps.invexaBilling.holdPoints({
+      order_id: orderId,
+      phone: auth.profile.verified_mobile,
+      points,
+      goods_total_paise: goodsTotalPaise,
+    });
+    json(resHold.ok ? 200 : resHold.status || 422, resHold.answer, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/points/confirm" && deps.invexaBilling) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const resConf = await deps.invexaBilling.confirmPoints(String(body.order_id ?? ""));
+    json(resConf.ok ? 200 : resConf.status || 404, resConf.answer, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/points/release" && deps.invexaBilling) {
+    const auth = requireVerifiedCustomer();
+    if (!auth) return true;
+    const body = await readJsonBody(req);
+    const resRel = await deps.invexaBilling.releasePoints(String(body.order_id ?? ""));
+    json(resRel.ok ? 200 : resRel.status || 404, resRel.answer, "private, no-store");
+    return true;
+  }
+
+  // --- Admin Invexa One Control, SKU Check, Ship/Retry, Delivered, Undelivered & Bills ---
+  if (method === "GET" && path === "/v1/admin/invexa/status" && deps.invexaBilling) {
+    const principal = requireAnyStaff([
+      "orders.read",
+      "orders.fulfill",
+      "finance.reconcile",
+      "marketplaces.read",
+      "settings.technical",
+    ]);
+    if (!principal) return true;
+    json(200, deps.invexaBilling.getStatusSummary(), "private, no-store");
+    return true;
+  }
+
+  if (method === "PATCH" && path === "/v1/admin/invexa/config" && deps.invexaBilling) {
+    const principal = requireAnyStaff(["finance.reconcile", "marketplaces.manage", "settings.technical"]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    if (typeof body.billing_enabled === "boolean") {
+      deps.invexaBilling.setBillingEnabled(body.billing_enabled);
+    }
+    if (body.channel_billing_enabled && typeof body.channel_billing_enabled === "object") {
+      for (const [ch, val] of Object.entries(body.channel_billing_enabled as Record<string, unknown>)) {
+        if (typeof val === "boolean") {
+          deps.invexaBilling.setChannelBillingEnabled(ch as InvexaChannel, val);
+        }
+      }
+    }
+    const summary = deps.invexaBilling.getStatusSummary();
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "invexa.billing.config_updated",
+      resource_type: "invexa_billing",
+      resource_id: "global",
+      after: {
+        billing_enabled: summary.billing_enabled,
+        mode: summary.mode,
+        channel_billing_enabled: summary.channel_billing_enabled,
+      },
+    });
+    json(200, summary, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/invexa/check" && deps.invexaBilling) {
+    const principal = requireAnyStaff(["catalogue.read", "finance.reconcile", "marketplaces.manage", "settings.technical"]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const skus = Array.isArray(body.skus)
+      ? body.skus.map(String)
+      : deps.catalogue
+          .listAllProducts()
+          .flatMap((p) => p.variants.filter((v) => !v.archived).map((v) => v.sku));
+    const checkRes = await deps.invexaBilling.checkSkus(skus);
+    json(checkRes.ok ? 200 : checkRes.status || 502, checkRes.answer, "private, no-store");
+    return true;
+  }
+
+  const invexaParcelActionMatch =
+    /^\/v1\/admin\/invexa\/parcels\/([^/]+)\/(ship|delivered|undelivered|bills)$/.exec(path);
+  if (invexaParcelActionMatch && method === "POST" && deps.invexaBilling) {
+    const idOrKey = decodeURIComponent(invexaParcelActionMatch[1]!);
+    const action = invexaParcelActionMatch[2]!;
+    const principal = requireAnyStaff([
+      "orders.fulfill",
+      "shipping.assign",
+      "finance.reconcile",
+      "marketplaces.manage",
+    ]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+
+    // Resolve fulfillment task by fulfillment_id, parcel_id, or order_id
+    const fulfillment =
+      deps.warehouse?.getFulfillment(idOrKey) ??
+      deps.warehouse
+        ?.listFulfillments()
+        .find((f) => f.parcel_id === idOrKey || f.order_id === idOrKey) ??
+      null;
+    const orderId = String(body.order_id ?? fulfillment?.order_id ?? idOrKey);
+    const parcelId = String(body.parcel_id ?? fulfillment?.parcel_id ?? `PCL-${orderId}`);
+
+    if (action === "ship") {
+      // If a prior payload exists and retry=true, resend exact saved body (Section 8 Try again)
+      const existingRec = deps.invexaBilling.getParcelBilling(orderId, parcelId);
+      if (body.retry === true && existingRec?.last_payload) {
+        const retried = await deps.invexaBilling.retryParcelBilling(orderId, parcelId);
+        json(retried.ok ? 200 : retried.status || 422, retried, "private, no-store");
+        return true;
+      }
+
+      const linkedOrder = orders.get(orderId);
+      const qty = Math.max(1, Number(body.qty ?? fulfillment?.expected_qty ?? 1));
+      const sku = String(body.sku ?? fulfillment?.expected_sku ?? "DFF-MAMRA-500G");
+      const unitPrice = Number(
+        body.unit_price_paise ?? Math.round((linkedOrder?.amount_paise ?? 162500) / qty),
+      );
+      const discountPaise = Number(body.allocated_discount_paise ?? 0);
+      const shippingPaise = Number(body.shipping_paise ?? 0);
+      const codFeePaise = Number(body.cod_fee_paise ?? 0);
+      const payMethod =
+        body.payment_method === "cod"
+          ? "cod"
+          : linkedOrder?.payment_method ?? "prepaid";
+      const channel = (body.channel as InvexaChannel | undefined) ?? "website";
+      const isMp = channel !== "website";
+
+      const shipRes = await deps.invexaBilling.billShipment({
+        order_id: orderId,
+        parcel_id: parcelId,
+        ordered_at: String(body.ordered_at ?? linkedOrder?.created_at ?? new Date().toISOString()),
+        ...(isMp
+          ? {
+              channel,
+              channel_order_id: String(body.channel_order_id ?? orderId),
+            }
+          : {
+              payment_method: payMethod,
+              ...(payMethod === "prepaid"
+                ? {
+                    payment_id:
+                      String(
+                        body.payment_id ??
+                          linkedOrder?.razorpay_payment_id ??
+                          `pay_DFF${orderId.replace(/[^A-Za-z0-9]/g, "").slice(-10)}`,
+                      ),
+                  }
+                : {}),
+              carrier: String(body.carrier ?? fulfillment?.courier_service_id ?? "Delhivery"),
+              awb: String(body.awb ?? fulfillment?.awb_number ?? `AWB${Date.now().toString().slice(-8)}`),
+              ...(linkedOrder?.member_phone || body.member_phone
+                ? { member_phone: String(body.member_phone ?? linkedOrder?.member_phone) }
+                : {}),
+              ...(Number(body.points_used ?? linkedOrder?.points_used ?? 0) > 0
+                ? { points_used: Number(body.points_used ?? linkedOrder?.points_used ?? 0) }
+                : {}),
+            }),
+        customer: {
+          name: String(body.customer_name ?? linkedOrder?.customer_name ?? "DFF Customer"),
+          phone: String(body.customer_phone ?? linkedOrder?.customer_phone ?? "9829012345"),
+          email: linkedOrder?.customer_email ?? null,
+          line1: String(body.delivery_line1 ?? linkedOrder?.delivery_line1 ?? "MI Road, Jaipur"),
+          line2: "",
+          city: String(body.delivery_city ?? linkedOrder?.delivery_city ?? "Jaipur"),
+          state: String(body.delivery_state ?? linkedOrder?.delivery_state ?? "Rajasthan"),
+          pincode: String(body.delivery_pincode ?? linkedOrder?.delivery_pincode ?? "302001"),
+          gstin:
+            typeof body.buyer_gstin === "string"
+              ? body.buyer_gstin
+              : linkedOrder?.buyer_gstin ?? null,
+        },
+        lines: Array.isArray(body.lines)
+          ? (body.lines as Array<{
+              line_id: string;
+              sku: string;
+              qty: number;
+              unit_price_paise: number;
+              allocated_discount_paise?: number;
+              gst_rate_bps?: number;
+            }>)
+          : [
+              {
+                line_id: "L1",
+                sku,
+                qty,
+                unit_price_paise: unitPrice,
+                allocated_discount_paise: discountPaise,
+              },
+            ],
+        shipping_paise: shippingPaise,
+        cod_fee_paise: codFeePaise,
+        grand_total_paise:
+          body.grand_total_paise !== undefined
+            ? Number(body.grand_total_paise)
+            : unitPrice * qty - discountPaise + shippingPaise + codFeePaise,
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "invexa.parcel.ship",
+        resource_type: "invexa_parcel",
+        resource_id: `${orderId}::${parcelId}`,
+        after: {
+          ok: shipRes.ok,
+          billing_status: shipRes.record.billing_status,
+          invoice_number: shipRes.record.external_number,
+        },
+      });
+      json(shipRes.ok ? 200 : shipRes.status || 422, shipRes, "private, no-store");
+      return true;
+    }
+
+    if (action === "delivered") {
+      const delRes = await deps.invexaBilling.markDelivered(orderId, parcelId);
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "invexa.parcel.delivered",
+        resource_type: "invexa_parcel",
+        resource_id: `${orderId}::${parcelId}`,
+        after: delRes.answer,
+      });
+      json(delRes.ok ? 200 : delRes.status || 422, delRes.answer, "private, no-store");
+      return true;
+    }
+
+    if (action === "undelivered") {
+      const undRes = await deps.invexaBilling.markUndelivered({
+        order_id: orderId,
+        parcel_id: parcelId,
+        condition: body.condition === "damaged" ? "damaged" : "good",
+        reason: String(body.reason ?? "RTO / Undelivered parcel returned"),
+      });
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "invexa.parcel.undelivered",
+        resource_type: "invexa_parcel",
+        resource_id: `${orderId}::${parcelId}`,
+        after: undRes.answer,
+      });
+      json(undRes.ok ? 200 : undRes.status || 422, undRes.answer, "private, no-store");
+      return true;
+    }
+
+    if (action === "bills") {
+      const billsRes = await deps.invexaBilling.fetchBills(orderId, parcelId);
+      json(billsRes.ok ? 200 : billsRes.status || 404, billsRes.answer, "private, no-store");
+      return true;
+    }
+  }
+
+  // Marketplace Order -> Invexa One Ship Call (Section 5: channel + channel_order_id, no payment_method/points!)
+  const mpBillInvexaMatch = /^\/v1\/admin\/marketplaces\/orders\/([^/]+)\/bill-invexa$/.exec(path);
+  if (mpBillInvexaMatch && method === "POST" && deps.marketplaceHub && deps.invexaBilling) {
+    const principal = requireAnyStaff(["finance.reconcile", "marketplaces.manage", "orders.fulfill"]);
+    if (!principal) return true;
+    const mpOrderId = decodeURIComponent(mpBillInvexaMatch[1]!);
+    const mpOrder = deps.marketplaceHub.getOrder(mpOrderId);
+    if (!mpOrder) {
+      err(404, "ORDER_NOT_FOUND", "Marketplace order not found.", false);
+      return true;
+    }
+    const invexaCh = mapMarketplaceCodeToInvexaChannel(mpOrder.channel);
+    if (!invexaCh) {
+      err(
+        422,
+        "CHANNEL_SERIES_REQUIRED",
+        `Channel '${mpOrder.channel_name}' needs its own Invexa One invoice series before billing (Guide v2 Section 5).`,
+        false,
+      );
+      return true;
+    }
+    const safeOrderId = `MP-${mpOrder.id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toUpperCase()}`;
+    const pinMatch = /\b([1-9][0-9]{5})\b/.exec(`${mpOrder.shipping_address_line} ${mpOrder.dark_store_or_city}`);
+    const shipRes = await deps.invexaBilling.billShipment({
+      order_id: safeOrderId,
+      parcel_id: "P1",
+      channel: invexaCh,
+      channel_order_id: mpOrder.external_order_id,
+      ordered_at: mpOrder.created_at,
+      customer: {
+        name: mpOrder.buyer_name,
+        line1: mpOrder.shipping_address_line,
+        city: mpOrder.dark_store_or_city,
+        state: mpOrder.buyer_state_code,
+        pincode: pinMatch?.[1] ?? "302001",
+        ...(mpOrder.buyer_gstin ? { gstin: mpOrder.buyer_gstin } : {}),
+      },
+      ...(mpOrder.courier_name ? { carrier: mpOrder.courier_name } : {}),
+      ...(mpOrder.awb_number ? { awb: mpOrder.awb_number } : {}),
+      lines: mpOrder.items.map((it, idx) => ({
+        line_id: `L${idx + 1}`,
+        sku: it.internal_sku,
+        qty: it.quantity,
+        unit_price_paise: it.unit_price_paise,
+        allocated_discount_paise: 0,
+      })),
+      grand_total_paise: mpOrder.gross_amount_paise,
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "invexa.marketplace.ship",
+      resource_type: "marketplace_order",
+      resource_id: mpOrder.external_order_id,
+      after: {
+        ok: shipRes.ok,
+        channel: invexaCh,
+        invoice_number: shipRes.record.external_number,
+        error: shipRes.error?.code ?? null,
+      },
+    });
+    json(shipRes.ok ? 200 : shipRes.status || 422, shipRes, "private, no-store");
     return true;
   }
 

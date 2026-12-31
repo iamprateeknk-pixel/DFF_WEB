@@ -36,3 +36,4 @@ export interface IntegrationAdapter {
 export * from "./razorpay/signature.js";
 export * from "./adapters.js";
 export * from "./couriers/index.js";
+export * from "./invexa/index.js";

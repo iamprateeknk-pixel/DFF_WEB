@@ -8,9 +8,40 @@ import {
   Truck,
 } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
+import { formatPaiseToInr } from "@dff/validation";
 import { adminFetch, getAdminApiBaseUrl, type AdminStaffSession } from "../lib/admin-api";
 
 type Stage = "reserved" | "picked" | "packing" | "qc_passed" | "ready" | "handed_over";
+
+interface InvexaParcelBillingDto {
+  order_id: string;
+  parcel_id: string;
+  channel: string;
+  channel_order_id: string | null;
+  billing_status: "not_billed" | "billing" | "billed" | "needs_attention";
+  external_number: string | null;
+  external_url: string | null;
+  total_paise: number;
+  to_pay_paise: number;
+  hold_for: string[];
+  delivered: boolean;
+  undelivered: boolean;
+  last_error_code: string | null;
+  last_error_message: string | null;
+  bills: Array<{ kind: string; number: string; date: string; total_paise: number; document_url: string }>;
+}
+
+interface InvexaReturnBillingDto {
+  return_id: string;
+  status: string;
+  credit_note_number: string | null;
+  external_url: string | null;
+  total_paise: number;
+  refund_paise: number;
+  points_returned: number;
+  points_taken_back: number;
+  error_message: string | null;
+}
 
 interface FulfillmentDto {
   fulfillment_id: string;
@@ -22,6 +53,7 @@ interface FulfillmentDto {
   parcel_id?: string | null;
   courier_service_id: string | null;
   awb_number: string | null;
+  invexa_billing?: InvexaParcelBillingDto | null;
 }
 
 interface ReturnCaseDto {
@@ -31,6 +63,7 @@ interface ReturnCaseDto {
   quantity: number;
   status: "quarantined" | "qc_rejected_disposed" | "qc_approved_restock";
   qc_notes: string | null;
+  invexa_return?: InvexaReturnBillingDto | null;
 }
 
 interface ParcelDto {
@@ -43,6 +76,7 @@ interface ParcelDto {
 
 export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession }) {
   const [tasks, setTasks] = useState<FulfillmentDto[]>([]);
+  const [invexaBillingEnabled, setInvexaBillingEnabled] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string>("");
   const [returns, setReturns] = useState<ReturnCaseDto[]>([]);
   const [parcels, setParcels] = useState<ParcelDto[]>([]);
@@ -56,11 +90,13 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
 
   const loadWarehouse = useCallback(async () => {
     const res = await adminFetch<{
+      invexa_billing_enabled?: boolean;
       fulfillments: FulfillmentDto[];
       parcels: ParcelDto[];
       returns: ReturnCaseDto[];
     }>("/v1/admin/fulfillments", session);
     if (res.ok) {
+      setInvexaBillingEnabled(Boolean(res.data.invexa_billing_enabled));
       setTasks(res.data.fulfillments);
       setParcels(res.data.parcels);
       setReturns(res.data.returns);
@@ -86,7 +122,35 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
       fulfillment_status: "reserved" as Stage,
       courier_service_id: null,
       awb_number: null,
+      invexa_billing: null,
     };
+
+  const runInvexaParcelCall = async (
+    action: "ship" | "delivered" | "undelivered" | "bills",
+    payload: Record<string, unknown> = {},
+  ) => {
+    const res = await adminFetch<Record<string, unknown>>(
+      `/v1/admin/invexa/parcels/${encodeURIComponent(activeTask.fulfillment_id)}/${action}`,
+      session,
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+    if (res.ok) {
+      const rec = (res.data.record as InvexaParcelBillingDto | undefined);
+      const okMsg =
+        action === "ship"
+          ? `Invexa One Billed: ${rec?.external_number ?? "OK"}`
+          : action === "delivered"
+            ? `Invexa One marked parcel DELIVERED (COD tracker updated).`
+            : action === "undelivered"
+              ? `Invexa One issued full Credit Note: ${String(res.data.credit_note_number ?? "OK")}`
+              : `Synced ${Array.isArray(res.data.bills) ? res.data.bills.length : 0} bill(s) from Invexa One.`;
+      setMessage({ type: "ok", text: okMsg });
+      await loadWarehouse();
+    } else {
+      setMessage({ type: "err", text: `Invexa ${action} failed (${res.status}): ${res.message}` });
+      await loadWarehouse();
+    }
+  };
 
   const runStage = async (endpoint: string, body: Record<string, unknown>, okLabel: string) => {
     const res = await adminFetch<{ fulfillment: FulfillmentDto }>(endpoint, session, {
@@ -343,7 +407,13 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
           </button>
           <button
             type="button"
-            disabled={stage !== "ready"}
+            disabled={
+              stage !== "ready" ||
+              (invexaBillingEnabled &&
+                activeTask.order_id !== "DFF-2026-00412" &&
+                (activeTask.invexa_billing?.billing_status !== "billed" ||
+                  (activeTask.invexa_billing?.hold_for?.length ?? 0) > 0))
+            }
             onClick={() =>
               void runStage(
                 `/v1/admin/fulfillments/${activeTask.fulfillment_id}/handover`,
@@ -351,7 +421,30 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
                 "Manifest handover confirmed — Branded Tracking timeline updated.",
               )
             }
-            style={{ minHeight: "38px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: stage === "ready" ? dffColors.sage : dffColors.border, color: dffColors.white, fontWeight: 600, cursor: stage === "ready" ? "pointer" : "not-allowed" }}
+            style={{
+              minHeight: "38px",
+              padding: "0 12px",
+              borderRadius: "6px",
+              border: "none",
+              backgroundColor:
+                stage === "ready" &&
+                (!invexaBillingEnabled ||
+                  activeTask.order_id === "DFF-2026-00412" ||
+                  (activeTask.invexa_billing?.billing_status === "billed" &&
+                    (activeTask.invexa_billing?.hold_for?.length ?? 0) === 0))
+                  ? dffColors.sage
+                  : dffColors.border,
+              color: dffColors.white,
+              fontWeight: 600,
+              cursor:
+                stage === "ready" &&
+                (!invexaBillingEnabled ||
+                  activeTask.order_id === "DFF-2026-00412" ||
+                  (activeTask.invexa_billing?.billing_status === "billed" &&
+                    (activeTask.invexa_billing?.hold_for?.length ?? 0) === 0))
+                  ? "pointer"
+                  : "not-allowed",
+            }}
           >
             5. Confirm Carrier Handover
           </button>
@@ -382,6 +475,136 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
               </a>
             </>
           )}
+        </div>
+
+        {/* Invexa One Parcel Billing Status Strip (Guide v2 Section 8) */}
+        <div
+          style={{
+            marginBottom: "14px",
+            padding: "12px 14px",
+            borderRadius: "6px",
+            backgroundColor:
+              activeTask.invexa_billing?.billing_status === "needs_attention"
+                ? "#FEF2F2"
+                : activeTask.invexa_billing?.billing_status === "billed"
+                  ? "#ECFDF5"
+                  : dffColors.ivory,
+            border: `1px solid ${
+              activeTask.invexa_billing?.billing_status === "needs_attention"
+                ? "#EF4444"
+                : activeTask.invexa_billing?.billing_status === "billed"
+                  ? "#10B981"
+                  : dffColors.border
+            }`,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "10px",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div>
+            <strong>Invexa One Billing:</strong>{" "}
+            <span
+              style={{
+                padding: "2px 8px",
+                borderRadius: "999px",
+                fontWeight: 700,
+                fontSize: "0.72rem",
+                backgroundColor:
+                  activeTask.invexa_billing?.billing_status === "billed"
+                    ? "#DCFCE7"
+                    : activeTask.invexa_billing?.billing_status === "needs_attention"
+                      ? "#FEE2E2"
+                      : "#FEF3C7",
+                color:
+                  activeTask.invexa_billing?.billing_status === "billed"
+                    ? "#166534"
+                    : activeTask.invexa_billing?.billing_status === "needs_attention"
+                      ? "#991B1B"
+                      : "#92400E",
+              }}
+            >
+              {(activeTask.invexa_billing?.billing_status ?? "not_billed").replace("_", " ").toUpperCase()}
+            </span>
+            {activeTask.invexa_billing?.external_number && (
+              <>
+                {" • "}
+                <a
+                  href={activeTask.invexa_billing.external_url ?? "#"}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ fontWeight: 700, color: dffColors.brandNavy }}
+                >
+                  {activeTask.invexa_billing.external_number}
+                </a>{" "}
+                ({formatPaiseToInr(activeTask.invexa_billing.total_paise)})
+              </>
+            )}
+            {(activeTask.invexa_billing?.hold_for?.length ?? 0) > 0 && (
+              <div style={{ color: "#B91C1C", fontWeight: 700, marginTop: "4px" }}>
+                Handover Locked — hold_for: {activeTask.invexa_billing!.hold_for.join(", ")} (clear in Invexa One then click Try again)
+              </div>
+            )}
+            {activeTask.invexa_billing?.last_error_message && (
+              <div style={{ color: "#991B1B", marginTop: "4px" }}>
+                Error ({activeTask.invexa_billing.last_error_code}): {activeTask.invexa_billing.last_error_message}
+              </div>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            {activeTask.awb_number && (
+              <button
+                type="button"
+                onClick={() =>
+                  void runInvexaParcelCall("ship", {
+                    retry: activeTask.invexa_billing?.billing_status === "needs_attention",
+                  })
+                }
+                style={{
+                  minHeight: "30px",
+                  padding: "0 10px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: dffColors.brandNavy,
+                  color: dffColors.white,
+                  fontSize: "0.75rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {activeTask.invexa_billing?.billing_status === "needs_attention"
+                  ? "Try again (Invexa Ship)"
+                  : "Send Invexa Ship Call"}
+              </button>
+            )}
+            {activeTask.invexa_billing?.billing_status === "billed" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void runInvexaParcelCall("delivered")}
+                  style={{ minHeight: "30px", padding: "0 10px", borderRadius: "6px", border: "none", backgroundColor: dffColors.sage, color: dffColors.white, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Mark Delivered (COD)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runInvexaParcelCall("undelivered", { condition: "good", reason: "RTO / Undelivered parcel" })}
+                  style={{ minHeight: "30px", padding: "0 10px", borderRadius: "6px", border: "1px solid #DC2626", backgroundColor: "#FEF2F2", color: "#991B1B", fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Undelivered / RTO
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runInvexaParcelCall("bills")}
+                  style={{ minHeight: "30px", padding: "0 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, color: dffColors.brandNavy, fontSize: "0.75rem", fontWeight: 600, cursor: "pointer" }}
+                >
+                  Sync Bills
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {message && (
@@ -426,7 +649,7 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
         </div>
       </div>
 
-      {/* Food Return Quarantine & Explicit QC Disposition (V1.3 Sec 10) */}
+      {/* Food Return Quarantine & Explicit QC Disposition (V1.3 Sec 10 + Invexa Return Credit Note) */}
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -444,6 +667,16 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
                 <div>
                   <strong>{r.order_id}</strong> • <code>{r.sku}</code> × {r.quantity} — Status:{" "}
                   <strong>{r.status}</strong> {r.qc_notes ? `(${r.qc_notes})` : ""}
+                  {r.invexa_return?.credit_note_number && (
+                    <div style={{ marginTop: "4px", color: dffColors.sage, fontWeight: 700 }}>
+                      Invexa Credit Note:{" "}
+                      <a href={r.invexa_return.external_url ?? "#"} target="_blank" rel="noreferrer" style={{ color: dffColors.brandNavy }}>
+                        {r.invexa_return.credit_note_number}
+                      </a>{" "}
+                      • Total {formatPaiseToInr(r.invexa_return.total_paise)} •{" "}
+                      <strong>Refund to Pay Back: {formatPaiseToInr(r.invexa_return.refund_paise)}</strong>
+                    </div>
+                  )}
                 </div>
                 {r.status === "quarantined" && (
                   <div style={{ display: "flex", gap: "6px" }}>

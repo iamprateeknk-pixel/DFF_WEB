@@ -27,7 +27,14 @@ export function toStaffPrincipal(session: AdminStaffSession): StaffPrincipal {
 export function getAdminApiBaseUrl(): string {
   const envUrl = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
     ?.VITE_API_URL;
-  return envUrl && envUrl.trim() ? envUrl.trim() : "http://localhost:9000";
+  if (envUrl && envUrl.trim()) return envUrl.trim();
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+  ) {
+    return `http://${window.location.hostname}:9000`;
+  }
+  return "http://localhost:9000";
 }
 
 export async function adminFetch<T>(

@@ -16,6 +16,9 @@ export interface IssuedInvoice {
   readonly order_id: string;
   readonly fiscal_year: string;
   readonly issued_at: string;
+  readonly issued_by?: "website" | "invexa";
+  readonly external_number?: string | null;
+  readonly external_url?: string | null;
   readonly snapshot: GstInvoiceSnapshot;
 }
 
@@ -27,6 +30,9 @@ export interface IssuedCreditNote {
   readonly reason: string;
   readonly approved_by: string;
   readonly issued_at: string;
+  readonly issued_by?: "website" | "invexa";
+  readonly external_number?: string | null;
+  readonly external_url?: string | null;
 }
 
 export interface QuotationLine {
@@ -116,6 +122,7 @@ export class FinancialDocumentService {
       order_id: params.order_id,
       fiscal_year: params.fiscal_year,
       issued_at: new Date().toISOString(),
+      issued_by: "website",
       snapshot: Object.freeze(snapshot),
     });
 
@@ -159,6 +166,7 @@ export class FinancialDocumentService {
       reason: params.reason,
       approved_by: params.approved_by,
       issued_at: new Date().toISOString(),
+      issued_by: "website",
     });
 
     priorNotes.push(cn);

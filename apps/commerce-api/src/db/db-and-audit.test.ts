@@ -77,12 +77,13 @@ class RecordingMockSqlDb implements SqlQueryable {
 describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trail", () => {
   const migrationsDir = resolve(__dirname, "../../migrations");
 
-  it("discovers ordered UP/DOWN migrations (0001, 0002 & 0003) and applies/skips/rolls back transactionally", async () => {
+  it("discovers ordered UP/DOWN migrations (0001..0004) and applies/skips/rolls back transactionally", async () => {
     const pairs = discoverMigrations(migrationsDir);
     expect(pairs.map((p) => p.id)).toEqual([
       "0001_dff_extensions",
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
+      "0004_dff_invexa_billing",
     ]);
     for (const pair of pairs) {
       expect(pair.upSql.length).toBeGreaterThan(200);
@@ -95,6 +96,7 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
       "0001_dff_extensions",
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
+      "0004_dff_invexa_billing",
     ]);
     expect(firstRun.skipped).toEqual([]);
 
@@ -104,10 +106,11 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
       "0001_dff_extensions",
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
+      "0004_dff_invexa_billing",
     ]);
 
     const rolled = await runMigrationDownLast(db, migrationsDir);
-    expect(rolled.rolledBack).toBe("0003_dff_marketplace_hub");
+    expect(rolled.rolledBack).toBe("0004_dff_invexa_billing");
 
     db.tamperChecksum("0001_dff_extensions", "tampered_sha256");
     await expect(runMigrationsUp(db, migrationsDir)).rejects.toThrow(/MIGRATION_CHECKSUM_MISMATCH/);

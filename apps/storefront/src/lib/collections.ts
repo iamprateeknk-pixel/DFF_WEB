@@ -35,5 +35,12 @@ export const COLLECTION_META: Record<
 };
 
 export function getApiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:9000";
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  if (
+    typeof window !== "undefined" &&
+    (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+  ) {
+    return `http://${window.location.hostname}:9000`;
+  }
+  return "http://localhost:9000";
 }

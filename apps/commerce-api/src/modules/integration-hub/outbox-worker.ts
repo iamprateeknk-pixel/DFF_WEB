@@ -110,6 +110,20 @@ export class DurableOutboxWorker {
     return true;
   }
 
+  /** Directly marks an event as dead-lettered (e.g., after an external retry window expires). */
+  markDeadLetter(eventId: string, errorMessage: string): boolean {
+    const event = this.events.get(eventId);
+    if (!event) return false;
+    event.state = "dead_letter";
+    event.attempt_count = Math.max(event.attempt_count + 1, event.max_attempts);
+    event.last_error = errorMessage;
+    return true;
+  }
+
+  getDeadLetterEvents(): OutboxEventRecord[] {
+    return this.listByState("dead_letter");
+  }
+
   getEvent(eventId: string): OutboxEventRecord | null {
     const ev = this.events.get(eventId);
     return ev ? structuredClone(ev) : null;
