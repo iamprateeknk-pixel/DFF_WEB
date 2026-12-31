@@ -97,3 +97,32 @@ export function lookupIndianPinLocation(pinCode: string): PinLocationHint | null
   const prefix2 = clean.slice(0, 2);
   return PIN_PREFIX_2_MAP[prefix2] ?? null;
 }
+
+export interface PackValueCandidate {
+  id: string;
+  pricePaise: number;
+  netWeightG: number;
+  availableQty: number;
+}
+
+/**
+ * Identifies the in-stock variant with the lowest per-100g price when a product
+ * has 2+ in-stock pack sizes (Farmley / Annvanta honest unit-price comparison).
+ */
+export function findBestValueVariantId(
+  variants: ReadonlyArray<PackValueCandidate>,
+): string | null {
+  const available = variants.filter((v) => v.availableQty > 0 && v.netWeightG > 0);
+  if (available.length < 2) return null;
+  let best = available[0]!;
+  let bestPer100g = (best.pricePaise * 100) / best.netWeightG;
+  for (let i = 1; i < available.length; i++) {
+    const candidate = available[i]!;
+    const per100g = (candidate.pricePaise * 100) / candidate.netWeightG;
+    if (per100g < bestPer100g) {
+      best = candidate;
+      bestPer100g = per100g;
+    }
+  }
+  return best.id;
+}

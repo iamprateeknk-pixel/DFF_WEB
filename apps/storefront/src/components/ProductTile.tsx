@@ -6,7 +6,9 @@ import { Minus, Plus } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { computePer100gPaise, type StorefrontProduct } from "@/lib/catalogue";
+import { findBestValueVariantId } from "@/lib/trust-helpers";
 import { useCart } from "./CartContext";
+import { PackVisual } from "./PackVisual";
 
 interface ProductTileProps {
   product: StorefrontProduct;
@@ -14,7 +16,8 @@ interface ProductTileProps {
 
 /**
  * V3 ProductTile (V3-01 / V3-02):
- * - Displays variant pack selector, legitimate MRP/selling price, per-100g unit price, stock state.
+ * - Displays authentic branded pouch artwork, variant pack selector with Best Value indicator,
+ *   legitimate MRP/selling price, per-100g unit price, and stock state.
  * - Switching variant preserves other cart lines (never wipes existing pack quantities).
  * - Quick-add transitions to quantity stepper with accessible live announcement.
  */
@@ -31,6 +34,7 @@ export function ProductTile({ product }: ProductTileProps) {
   const per100gPaise = computePer100gPaise(variant.pricePaise, variant.netWeightG);
   const isOutOfStock = variant.availableQty <= 0;
   const savingsPct = Math.round(((variant.mrpPaise - variant.pricePaise) / variant.mrpPaise) * 100);
+  const bestValueId = findBestValueVariantId(product.variants);
 
   const lineTemplate = {
     productId: product.id,
@@ -57,28 +61,29 @@ export function ProductTile({ product }: ProductTileProps) {
         gap: "12px",
       }}
     >
-      {/* Pack-Shot Frame (ready for real product photography) */}
+      {/* Authentic Branded Stand-Up Pouch Visual */}
       <Link
         href={`/products/${product.slug}`}
         style={{
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          height: "160px",
+          minHeight: "184px",
           borderRadius: "6px",
           backgroundColor: product.accentBg,
-          padding: "12px",
+          padding: "10px 12px",
           border: `1px solid ${dffColors.border}`,
+          textDecoration: "none",
         }}
       >
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
           <span
             style={{
-              fontSize: "0.75rem",
-              fontWeight: 600,
+              fontSize: "0.7rem",
+              fontWeight: 700,
               color: dffColors.brandNavy,
               backgroundColor: dffColors.white,
-              padding: "3px 8px",
+              padding: "2px 8px",
               borderRadius: "4px",
               border: `1px solid ${dffColors.border}`,
             }}
@@ -88,11 +93,11 @@ export function ProductTile({ product }: ProductTileProps) {
           {savingsPct > 0 && (
             <span
               style={{
-                fontSize: "0.75rem",
+                fontSize: "0.7rem",
                 fontWeight: 700,
                 color: dffColors.white,
                 backgroundColor: dffColors.sage,
-                padding: "3px 8px",
+                padding: "2px 8px",
                 borderRadius: "4px",
               }}
             >
@@ -100,7 +105,8 @@ export function ProductTile({ product }: ProductTileProps) {
             </span>
           )}
         </div>
-        <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+        <PackVisual product={product} variant={variant} view="front" compact />
+        <div style={{ fontSize: "0.72rem", color: dffColors.mutedText, textAlign: "center" }}>
           {product.disclosure.grade} • {product.disclosure.origin.split("(")[0]?.trim()}
         </div>
       </Link>
@@ -117,11 +123,12 @@ export function ProductTile({ product }: ProductTileProps) {
         </p>
       </div>
 
-      {/* Pack Variant Selector */}
+      {/* Pack Variant Selector with Honest Best-Value per 100g Marker */}
       <div role="group" aria-label={`Pack size for ${product.name}`} style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
         {product.variants.map((v) => {
           const active = v.id === variant.id;
           const vQty = getVariantQty(v.id);
+          const isBestValue = v.id === bestValueId;
           return (
             <button
               key={v.id}
@@ -138,10 +145,27 @@ export function ProductTile({ product }: ProductTileProps) {
                 fontSize: "0.8125rem",
                 fontWeight: active ? 700 : 500,
                 cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
               }}
             >
               {v.label}
               {vQty > 0 ? ` (${vQty})` : ""}
+              {isBestValue && (
+                <span
+                  style={{
+                    fontSize: "0.625rem",
+                    fontWeight: 700,
+                    padding: "1px 4px",
+                    borderRadius: "4px",
+                    backgroundColor: "#EEF5EF",
+                    color: dffColors.sage,
+                  }}
+                >
+                  Best /100g
+                </span>
+              )}
             </button>
           );
         })}

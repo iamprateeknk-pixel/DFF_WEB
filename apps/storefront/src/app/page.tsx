@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { RotateCcw, ShieldCheck, Sparkles, Store } from "lucide-react";
+import { CheckCircle2, RotateCcw, ShieldCheck, Sparkles, Store, Truck, XCircle } from "lucide-react";
 import { dffColors } from "@dff/design-tokens";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { ProductTile } from "@/components/ProductTile";
 import { OfferBanner } from "@/components/OfferBanner";
 import { useCart } from "@/components/CartContext";
+import { useLanguage } from "@/components/LanguageContext";
 import { SYNTHETIC_PRODUCTS, type StorefrontProduct } from "@/lib/catalogue";
 import {
   fetchPublicOffers,
@@ -30,6 +31,7 @@ const LAST_ORDER_KEY = "dff_last_order_v1";
 
 export default function StorefrontHomePage() {
   const { updateQuantity, openDrawer } = useCart();
+  const { lang } = useLanguage();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [products, setProducts] = useState<StorefrontProduct[]>(SYNTHETIC_PRODUCTS);
@@ -104,7 +106,7 @@ export default function StorefrontHomePage() {
   return (
     <StorefrontShell searchQuery={searchQuery} onSearchChange={setSearchQuery}>
       <main style={{ maxWidth: "1440px", margin: "0 auto", padding: "20px" }}>
-        {/* Compact V3 Editorial Hero (Wired to Website Studio CMS /v1/cms/pages/home) */}
+        {/* Compact V3 Editorial Hero (Wired to Website Studio CMS + EN/हिंदी Toggle) */}
         <section
           style={{
             backgroundColor: dffColors.brandNavy,
@@ -124,17 +126,23 @@ export default function StorefrontHomePage() {
               margin: "0 0 8px",
             }}
           >
-            {cmsHero?.eyebrow ?? "Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd."}
+            {lang === "hi"
+              ? "चिरस्वी रिटेल प्रा. लि. • जयपुर व जोधपुर के 6 सत्यापित स्टोर्स"
+              : (cmsHero?.eyebrow ?? "Modern Heritage Commerce V3 • Chirasvi Retail Pvt. Ltd.")}
           </p>
           <h1 style={{ margin: "0 0 10px", fontSize: "clamp(1.5rem, 3vw, 2.25rem)", fontWeight: 700 }}>
-            {cmsHero?.headline ??
-              "Graded Dry Fruits & Nuts — Honest Pack Weights, Clear Per-100g Pricing"}
+            {lang === "hi"
+              ? "शुद्ध ग्रेडेड ड्राई फ्रूट्स व नट्स — सही नेट वज़न, स्पष्ट प्रति-100 ग्राम मूल्य"
+              : (cmsHero?.headline ??
+                "Graded Dry Fruits & Nuts — Honest Pack Weights, Clear Per-100g Pricing")}
           </h1>
-          <p style={{ color: dffColors.champagne, maxWidth: "660px", margin: "0 0 20px", fontSize: "0.9375rem" }}>
-            {cmsHero?.subheadline ??
-              "Browse every pack size and nutrition disclosure freely without PIN pop-ups or forced login. Delivery serviceability and exact fees verify automatically at checkout."}
+          <p style={{ color: dffColors.champagne, maxWidth: "680px", margin: "0 0 20px", fontSize: "0.9375rem" }}>
+            {lang === "hi"
+              ? "बिना किसी पिन-कोड पॉपअप या अनिवार्य लॉगिन के हर पैक व पोषण जानकारी देखें। चेकआउट पर डिलीवरी और शुल्क स्वतः सत्यापित होते हैं।"
+              : (cmsHero?.subheadline ??
+                "Browse every pack size and nutrition disclosure freely without PIN pop-ups or forced login. Delivery serviceability and exact fees verify automatically at checkout.")}
           </p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
             <a
               href="#bestsellers"
               style={{
@@ -148,10 +156,10 @@ export default function StorefrontHomePage() {
                 fontWeight: 700,
               }}
             >
-              Shop Bestsellers
+              {lang === "hi" ? "ताज़ा बेस्टसेलर्स देखें" : "Shop Bestsellers"}
             </a>
             <Link
-              href="/checkout"
+              href="/gifting"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -163,8 +171,13 @@ export default function StorefrontHomePage() {
                 fontWeight: 600,
               }}
             >
-              Test Checkout PIN Auto-Check
+              {lang === "hi" ? "गिफ्टिंग व कॉर्पोरेट हैंपर्स" : "Build a 4-Jar Gift Hamper"}
             </Link>
+            <span style={{ fontSize: "0.78rem", color: dffColors.champagne }}>
+              {lang === "hi"
+                ? "✓ ₹1,499+ पर मुफ़्त डिलीवरी • ✓ Razorpay UPI व COD • ✓ 48-घंटे रिप्लेसमेंट"
+                : "✓ FREE Delivery ₹1,499+ • ✓ Razorpay UPI & COD • ✓ 48-Hr Seal Guarantee"}
+            </span>
           </div>
         </section>
 
@@ -301,9 +314,13 @@ export default function StorefrontHomePage() {
             }}
           >
             <div>
-              <h2 style={{ margin: 0, fontSize: "1.375rem" }}>Shop Fresh Harvest</h2>
+              <h2 style={{ margin: 0, fontSize: "1.375rem" }}>
+                {lang === "hi" ? "ताज़ा ग्रेडेड फसल खरीदें" : "Shop Fresh Harvest"}
+              </h2>
               <p style={{ margin: "2px 0 0", fontSize: "0.875rem", color: dffColors.mutedText }}>
-                Switch pack sizes freely — existing cart lines are always preserved (V3-02).
+                {lang === "hi"
+                  ? "पैक साइज बदलें और प्रति-100 ग्राम मूल्य की सीधी तुलना करें — आपका कार्ट सुरक्षित रहता है।"
+                  : "Switch pack sizes & compare per-100g value freely — existing cart lines are always preserved."}
               </p>
             </div>
             <div role="tablist" aria-label="Category filter" style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
@@ -385,6 +402,157 @@ export default function StorefrontHomePage() {
           )}
         </section>
 
+        {/* Radical Transparency Comparison: Dry Fruit Farm vs. Loose / Unverified Market */}
+        <section
+          aria-label="Why Dry Fruit Farm Comparison"
+          style={{
+            backgroundColor: dffColors.white,
+            border: `1px solid ${dffColors.border}`,
+            borderRadius: "8px",
+            padding: "24px",
+            marginBottom: "28px",
+          }}
+        >
+          <div style={{ marginBottom: "16px" }}>
+            <div style={{ fontSize: "0.75rem", fontWeight: 700, color: dffColors.sage, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              {lang === "hi" ? "पूर्ण पारदर्शिता • कोई छिपा हुआ तत्व नहीं" : "Radical Transparency • Zero Guesswork"}
+            </div>
+            <h2 style={{ margin: "4px 0 6px", fontSize: "1.375rem" }}>
+              {lang === "hi"
+                ? "ड्राई फ्रूट फार्म बनाम खुले बाज़ार के पैक: साफ़ अंतर देखें"
+                : "Why Dry Fruit Farm? Graded DFF Packs vs. Loose Market"}
+            </h2>
+            <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
+              {lang === "hi"
+                ? "हर पैक जयपुर सेंट्रल वेयरहाउस से सीधे सील, वज़न-सत्यापित और FEFO बैच-ट्रैक्ड होकर निकलता है।"
+                : "Built on verifiable proof — honest weights, clean-label purity, batch traceability, and 6 real Rajasthan stores."}
+            </p>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+              <thead>
+                <tr style={{ borderBottom: `2px solid ${dffColors.brandNavy}`, textAlign: "left" }}>
+                  <th style={{ padding: "10px 8px" }}>{lang === "hi" ? "गुणवत्ता मानक" : "Quality Check"}</th>
+                  <th style={{ padding: "10px 8px", color: dffColors.sage }}>
+                    Dry Fruit Farm (Chirasvi Retail)
+                  </th>
+                  <th style={{ padding: "10px 8px", color: dffColors.mutedText }}>
+                    {lang === "hi" ? "खुला / असत्यापित बाज़ार" : "Loose / Unverified Market"}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  [
+                    lang === "hi" ? "खाद्य नेट वज़न व मूल्य" : "Edible Net Weight & Pricing",
+                    "Separate Net vs. Gross Weight + exact ₹/100g shown upfront",
+                    "Often includes pouch/jar weight; unclear per-100g rate",
+                  ],
+                  [
+                    lang === "hi" ? "शुद्धता व कोटिंग" : "Purity & Zero Adulteration",
+                    "100% Unbleached, zero mineral oil polish, zero sugar glaze",
+                    "Frequently bleached or oil-polished to mask older stock",
+                  ],
+                  [
+                    lang === "hi" ? "ग्रेड व उत्पत्ति" : "Single-Grade & Origin Clarity",
+                    "Published grade (Mamra, W180, Snow-White) + exact origin",
+                    "Mixed sizes and undocumented crop sources",
+                  ],
+                  [
+                    lang === "hi" ? "बैच व ताज़गी (FEFO)" : "Batch Traceability & Freshness",
+                    "Small-batch N2-flushed pouches, FEFO expiry scan at packing",
+                    "Open bins exposed to humidity; no batch recall traceability",
+                  ],
+                  [
+                    lang === "hi" ? "विश्वास व रिप्लेसमेंट" : "Accountability & Replacement",
+                    "6 physical Jaipur & Jodhpur stores + 48-hr seal replacement",
+                    "Anonymous marketplace seller; difficult quality claims",
+                  ],
+                ].map(([check, dffVal, looseVal]) => (
+                  <tr key={check} style={{ borderBottom: `1px solid ${dffColors.border}` }}>
+                    <td style={{ padding: "10px 8px", fontWeight: 700 }}>{check}</td>
+                    <td style={{ padding: "10px 8px", color: dffColors.deepNavy }}>
+                      <span style={{ display: "inline-flex", alignItems: "flex-start", gap: "6px" }}>
+                        <CheckCircle2 size={16} color={dffColors.sage} style={{ flexShrink: 0, marginTop: "2px" }} />
+                        {dffVal}
+                      </span>
+                    </td>
+                    <td style={{ padding: "10px 8px", color: dffColors.mutedText }}>
+                      <span style={{ display: "inline-flex", alignItems: "flex-start", gap: "6px" }}>
+                        <XCircle size={16} color="#B91C1C" style={{ flexShrink: 0, marginTop: "2px" }} />
+                        {looseVal}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* 4-Stage Farm-to-Doorstep Quality Journey (Jaipur HQ to Pan-India) */}
+        <section
+          aria-label="4-Stage Quality Journey"
+          style={{
+            backgroundColor: dffColors.ivory,
+            border: `1px solid ${dffColors.border}`,
+            borderRadius: "8px",
+            padding: "22px",
+            marginBottom: "28px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "14px" }}>
+            <Truck size={18} color={dffColors.brandNavy} />
+            <h2 style={{ margin: 0, fontSize: "1.1875rem" }}>
+              {lang === "hi"
+                ? "हर पैक आप तक ताज़ा कैसे पहुँचता है (4-चरणीय गुणवत्ता प्रक्रिया)"
+                : "How Every Pack Reaches You Fresh — 4-Stage Quality Journey"}
+            </h2>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+            {[
+              {
+                step: "01",
+                title: "Direct Origin Sourcing",
+                desc: "Hand-selected harvests from Iran (Mamra), Kashmir (Walnuts), Goa (W180), and Jordan (Medjool).",
+              },
+              {
+                step: "02",
+                title: "Calibrated Grading & QC",
+                desc: "Checked at Jaipur Central Warehouse (302001) for uniform size, crunch, and zero moisture damage.",
+              },
+              {
+                step: "03",
+                title: "N2-Flushed Small-Batch Seal",
+                desc: "Airtight zip-lock pouches stamped with FEFO lot expiry, net/gross weight, and FSSAI verification.",
+              },
+              {
+                step: "04",
+                title: "4-Courier Live Tracked Delivery",
+                desc: "Dispatched via Blue Dart, Delhivery, Shiprocket, or Shipmozo with real-time IST parcel tracking.",
+              },
+            ].map((s) => (
+              <div
+                key={s.step}
+                style={{
+                  backgroundColor: dffColors.white,
+                  border: `1px solid ${dffColors.border}`,
+                  borderRadius: "6px",
+                  padding: "14px",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 800, color: dffColors.brandGold }}>
+                  STEP {s.step}
+                </div>
+                <div style={{ fontWeight: 700, fontSize: "0.9375rem", margin: "4px 0" }}>
+                  {s.title}
+                </div>
+                <div style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>{s.desc}</div>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* Gifting & Verified Trust Strip */}
         <section
           id="gifting"
@@ -406,7 +574,7 @@ export default function StorefrontHomePage() {
           >
             <Sparkles size={20} color={dffColors.brandNavy} />
             <h3 style={{ margin: "10px 0 6px", fontSize: "1.0625rem" }}>
-              Festive &amp; Corporate Gifting
+              {lang === "hi" ? "त्योहार व कॉर्पोरेट गिफ्टिंग" : "Festive & Corporate Gifting"}
             </h3>
             <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
               Curated 4-jar hampers with transparent pricing, GST invoicing, and multi-address
@@ -425,7 +593,7 @@ export default function StorefrontHomePage() {
           >
             <ShieldCheck size={20} color={dffColors.sage} />
             <h3 style={{ margin: "10px 0 6px", fontSize: "1.0625rem" }}>
-              Verified Ingredient Disclosures
+              {lang === "hi" ? "सत्यापित पोषण व सामग्री विवरण" : "Verified Ingredient Disclosures"}
             </h3>
             <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
               Every product page publishes grade, origin, allergens, storage guidance, and FSSAI
@@ -444,7 +612,7 @@ export default function StorefrontHomePage() {
           >
             <Store size={20} color={dffColors.brandNavy} />
             <h3 style={{ margin: "10px 0 6px", fontSize: "1.0625rem" }}>
-              Central Warehouse &amp; 6 Retail Stores
+              {lang === "hi" ? "जयपुर सेंट्रल वेयरहाउस व 6 स्टोर्स" : "Central Warehouse & 6 Retail Stores"}
             </h3>
             <p style={{ margin: 0, fontSize: "0.875rem", color: dffColors.mutedText }}>
               Dispatched from our central Jaipur warehouse; backed by 4 Jaipur and 2 Jodhpur Dry

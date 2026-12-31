@@ -20,8 +20,15 @@ import {
 import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
+import { PackVisual } from "@/components/PackVisual";
 import { useCart } from "@/components/CartContext";
-import { computePer100gPaise, findProductBySlug, type StorefrontProduct } from "@/lib/catalogue";
+import {
+  SYNTHETIC_PRODUCTS,
+  computePer100gPaise,
+  findProductBySlug,
+  type StorefrontProduct,
+} from "@/lib/catalogue";
+import { findBestValueVariantId } from "@/lib/trust-helpers";
 import {
   fetchProductReviews,
   fetchStorefrontProductBySlug,
@@ -31,24 +38,24 @@ import {
 
 const GALLERY_SLIDES = [
   {
-    id: "front",
+    id: "front" as const,
     label: "Front Pack",
     caption: "Airtight nitrogen-flushed stand-up pouch with grade & net weight clearly stated.",
   },
   {
-    id: "back_label",
+    id: "back_label" as const,
     label: "Back Nutrition & FSSAI Label",
     caption: "Complete nutrition per 100g, allergen warning, batch lot number, and FSSAI verification date.",
   },
   {
-    id: "closeup",
-    label: "Kernel Close-Up",
-    caption: "Unbleached natural kernel texture photographed under neutral studio daylight.",
+    id: "closeup" as const,
+    label: "Purity & Clean-Label Check",
+    caption: "100% what's inside vs. 0% never added — zero mineral oil, zero sulphur bleach, zero AI food photos.",
   },
   {
-    id: "size_ref",
-    label: "Size Reference",
-    caption: "Actual graded kernel size comparison — zero AI-generated food imagery.",
+    id: "size_ref" as const,
+    label: "Pack Value Guide",
+    caption: "Transparent per-100g rate comparison across all pack sizes so you pick the best value.",
   },
 ];
 
@@ -65,6 +72,7 @@ export default function ProductDetailPage({
   const { getVariantQty, updateQuantity, openDrawer, toggleWishlist, isWishlisted } = useCart();
   const [selectedVariantId, setSelectedVariantId] = useState(product?.variants[0]?.id ?? "");
   const [slideIdx, setSlideIdx] = useState(0);
+  const [pendingQty, setPendingQty] = useState(1);
 
   const [reviews, setReviews] = useState<ProductReviewDto[]>([]);
   const [moderationPolicy, setModerationPolicy] = useState(
@@ -96,10 +104,39 @@ export default function ProductDetailPage({
     return (
       <StorefrontShell>
         <main style={{ maxWidth: "960px", margin: "40px auto", padding: "20px" }}>
-          <h1>Product Not Found</h1>
-          <Link href="/" style={{ textDecoration: "underline" }}>
-            Return to Storefront
-          </Link>
+          <h1 style={{ margin: "0 0 8px" }}>Product Not Found</h1>
+          <p style={{ color: dffColors.mutedText, margin: "0 0 18px" }}>
+            We couldn&apos;t find a pack at <code>/products/{slug}</code>. Browse our fresh graded
+            bestsellers below or search by Hindi/English name:
+          </p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "12px", marginBottom: "20px" }}>
+            {SYNTHETIC_PRODUCTS.map((p) => (
+              <Link
+                key={p.id}
+                href={`/products/${p.slug}`}
+                style={{
+                  padding: "14px",
+                  borderRadius: "8px",
+                  border: `1px solid ${dffColors.border}`,
+                  backgroundColor: dffColors.white,
+                  display: "block",
+                }}
+              >
+                <strong style={{ color: dffColors.brandNavy }}>{p.name}</strong>
+                <div style={{ fontSize: "0.75rem", color: dffColors.mutedText, marginTop: "4px" }}>
+                  {p.disclosure.grade} • From {formatPaiseToInr(p.variants[0]!.pricePaise)}
+                </div>
+              </Link>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: "12px" }}>
+            <Link href="/" style={{ fontWeight: 700, textDecoration: "underline", color: dffColors.brandNavy }}>
+              Return to Storefront
+            </Link>
+            <Link href="/search" style={{ fontWeight: 600, textDecoration: "underline", color: dffColors.sage }}>
+              Search All Packs
+            </Link>
+          </div>
         </main>
       </StorefrontShell>
     );
@@ -107,6 +144,7 @@ export default function ProductDetailPage({
 
   const variant =
     product.variants.find((v) => v.id === selectedVariantId) ?? product.variants[0]!;
+  const bestValueId = findBestValueVariantId(product.variants);
   const qtyInCart = getVariantQty(variant.id);
   const per100gPaise = computePer100gPaise(variant.pricePaise, variant.netWeightG);
   const isOutOfStock = variant.availableQty <= 0;
@@ -261,11 +299,15 @@ export default function ProductDetailPage({
                 </span>
               </div>
 
+              <div style={{ margin: "12px 0" }}>
+                <PackVisual product={product} variant={variant} view={activeSlide.id} />
+              </div>
+
               <div>
-                <p style={{ margin: 0, fontWeight: 700, fontSize: "1.125rem" }}>
+                <p style={{ margin: 0, fontWeight: 700, fontSize: "1rem" }}>
                   {activeSlide.label} — {variant.label}
                 </p>
-                <p style={{ margin: "6px 0 0", fontSize: "0.875rem", color: dffColors.mutedText }}>
+                <p style={{ margin: "4px 0 0", fontSize: "0.8125rem", color: dffColors.mutedText }}>
                   {activeSlide.caption}
                 </p>
               </div>
@@ -426,11 +468,15 @@ export default function ProductDetailPage({
               <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 {product.variants.map((v) => {
                   const active = v.id === variant.id;
+                  const isBestValue = v.id === bestValueId;
                   return (
                     <button
                       key={v.id}
                       type="button"
-                      onClick={() => setSelectedVariantId(v.id)}
+                      onClick={() => {
+                        setSelectedVariantId(v.id);
+                        setPendingQty(1);
+                      }}
                       style={{
                         minHeight: "44px",
                         padding: "6px 14px",
@@ -441,9 +487,29 @@ export default function ProductDetailPage({
                         backgroundColor: active ? dffColors.champagne : dffColors.white,
                         fontWeight: active ? 700 : 500,
                         cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
                       }}
                     >
-                      {v.label} — {formatPaiseToInr(v.pricePaise)}
+                      <span>
+                        {v.label} — {formatPaiseToInr(v.pricePaise)}
+                      </span>
+                      {isBestValue && (
+                        <span
+                          style={{
+                            fontSize: "0.65rem",
+                            fontWeight: 700,
+                            padding: "2px 6px",
+                            borderRadius: "999px",
+                            backgroundColor: "#EEF5EF",
+                            color: dffColors.sage,
+                            border: `1px solid ${dffColors.sage}`,
+                          }}
+                        >
+                          Best /100g
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -485,49 +551,86 @@ export default function ProductDetailPage({
                 Currently Out of Stock
               </button>
             ) : qtyInCart === 0 ? (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateQuantity(lineTemplate, 1);
-                    openDrawer();
-                  }}
-                  style={{
-                    minHeight: "48px",
-                    borderRadius: "6px",
-                    border: `2px solid ${dffColors.brandNavy}`,
-                    backgroundColor: dffColors.white,
-                    color: dffColors.brandNavy,
-                    fontWeight: 700,
-                    fontSize: "0.9375rem",
-                    cursor: "pointer",
-                  }}
-                >
-                  Add {variant.label} to Cart
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateQuantity(lineTemplate, 1);
-                    router.push("/checkout");
-                  }}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "6px",
-                    minHeight: "48px",
-                    borderRadius: "6px",
-                    border: "none",
-                    backgroundColor: dffColors.brandNavy,
-                    color: dffColors.white,
-                    fontWeight: 700,
-                    fontSize: "0.9375rem",
-                    cursor: "pointer",
-                  }}
-                >
-                  <Zap size={16} color={dffColors.brandGold} /> Buy Now
-                </button>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                  <div
+                    role="group"
+                    aria-label="Select pack quantity"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      minHeight: "48px",
+                      borderRadius: "6px",
+                      border: `1.5px solid ${dffColors.border}`,
+                      backgroundColor: dffColors.ivory,
+                      padding: "0 4px",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-label="Decrease selected quantity"
+                      onClick={() => setPendingQty((q) => Math.max(1, q - 1))}
+                      style={{ minWidth: "36px", minHeight: "40px", border: "none", background: "none", cursor: "pointer" }}
+                    >
+                      <Minus size={16} />
+                    </button>
+                    <span style={{ minWidth: "28px", textAlign: "center", fontWeight: 700, fontSize: "0.9375rem" }}>
+                      {pendingQty}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Increase selected quantity"
+                      onClick={() => setPendingQty((q) => Math.min(variant.availableQty, q + 1))}
+                      style={{ minWidth: "36px", minHeight: "40px", border: "none", background: "none", cursor: "pointer" }}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateQuantity(lineTemplate, pendingQty);
+                      openDrawer();
+                    }}
+                    style={{
+                      flex: "1 1 150px",
+                      minHeight: "48px",
+                      borderRadius: "6px",
+                      border: `2px solid ${dffColors.brandNavy}`,
+                      backgroundColor: dffColors.white,
+                      color: dffColors.brandNavy,
+                      fontWeight: 700,
+                      fontSize: "0.9375rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Add {pendingQty > 1 ? `${pendingQty} × ` : ""}{variant.label} to Cart
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateQuantity(lineTemplate, pendingQty);
+                      router.push("/checkout");
+                    }}
+                    style={{
+                      flex: "1 1 140px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      minHeight: "48px",
+                      borderRadius: "6px",
+                      border: "none",
+                      backgroundColor: dffColors.brandNavy,
+                      color: dffColors.white,
+                      fontWeight: 700,
+                      fontSize: "0.9375rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Zap size={16} color={dffColors.brandGold} /> Buy Now
+                  </button>
+                </div>
               </div>
             ) : (
               <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
@@ -745,6 +848,98 @@ export default function ProductDetailPage({
                 <li>Total Fat: {product.disclosure.nutritionPer100g.fatG} g</li>
                 <li>Dietary Fiber: {product.disclosure.nutritionPer100g.fiberG} g</li>
               </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* Small-Batch Traceability Passport & Buyer Quick FAQs (Whole Truth / Country Delight Trust Pattern) */}
+        <section
+          aria-label="Batch Traceability and Quick FAQs"
+          style={{
+            marginTop: "20px",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+            gap: "16px",
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: dffColors.ivory,
+              border: `1px solid ${dffColors.border}`,
+              borderRadius: "8px",
+              padding: "20px",
+            }}
+          >
+            <h2 style={{ margin: "0 0 10px", fontSize: "1.0625rem", color: dffColors.brandNavy }}>
+              Small-Batch Traceability Passport
+            </h2>
+            <dl style={{ margin: 0, display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "0.8125rem" }}>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>HARVEST ORIGIN</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>{product.disclosure.origin}</dd>
+              </div>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>GRADE &amp; SORTING</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>{product.disclosure.grade}</dd>
+              </div>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>PACKING &amp; QC HUB</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>Jaipur HQ (PIN 302001)</dd>
+              </div>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>BATCH EXPIRY CONTROL</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>FEFO Scanned • {product.disclosure.shelfLife}</dd>
+              </div>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>PACKAGING SEAL</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>N2-Flushed Airtight Pouch</dd>
+              </div>
+              <div>
+                <dt style={{ color: dffColors.mutedText, fontSize: "0.72rem" }}>FSSAI VERIFIED</dt>
+                <dd style={{ margin: "2px 0 0", fontWeight: 700 }}>{product.disclosure.fssaiVerifiedDate}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div
+            style={{
+              backgroundColor: dffColors.white,
+              border: `1px solid ${dffColors.border}`,
+              borderRadius: "8px",
+              padding: "20px",
+            }}
+          >
+            <h2 style={{ margin: "0 0 10px", fontSize: "1.0625rem", color: dffColors.brandNavy }}>
+              Common Buyer Questions
+            </h2>
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.8125rem" }}>
+              <details open style={{ padding: "8px 10px", borderRadius: "6px", backgroundColor: dffColors.ivory }}>
+                <summary style={{ fontWeight: 700, cursor: "pointer" }}>
+                  Are these polished with mineral oil or bleached?
+                </summary>
+                <p style={{ margin: "6px 0 0", color: dffColors.mutedText }}>
+                  Never. Every pack is 100% natural, unbleached, and free from artificial gloss,
+                  sulphur, or sugar glaze — natural skin color may vary slightly by harvest.
+                </p>
+              </details>
+              <details style={{ padding: "8px 10px", borderRadius: "6px", backgroundColor: dffColors.ivory }}>
+                <summary style={{ fontWeight: 700, cursor: "pointer" }}>
+                  What if the pouch seal arrives damaged or I have a freshness issue?
+                </summary>
+                <p style={{ margin: "6px 0 0", color: dffColors.mutedText }}>
+                  Raise a ticket within 48 hours of delivery via My Account or Jaipur Support Desk
+                  for a hassle-free replacement or GST credit-note refund. Returned food packs are
+                  quarantined and never restocked.
+                </p>
+              </details>
+              <details style={{ padding: "8px 10px", borderRadius: "6px", backgroundColor: dffColors.ivory }}>
+                <summary style={{ fontWeight: 700, cursor: "pointer" }}>
+                  How should I store {product.name} after opening?
+                </summary>
+                <p style={{ margin: "6px 0 0", color: dffColors.mutedText }}>
+                  {product.disclosure.storage}
+                </p>
+              </details>
             </div>
           </div>
         </section>

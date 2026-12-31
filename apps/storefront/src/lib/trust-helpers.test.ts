@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FREE_SHIPPING_THRESHOLD_PAISE,
   computeFreeShippingProgress,
+  findBestValueVariantId,
   lookupIndianPinLocation,
 } from "./trust-helpers";
 
@@ -26,5 +27,19 @@ describe("Storefront Trust & Low-Friction Checkout Helpers", () => {
     expect(lookupIndianPinLocation("560102")).toEqual({ city: "Bengaluru", state: "Karnataka" });
     expect(lookupIndianPinLocation("000000")).toBeNull();
     expect(lookupIndianPinLocation("3020")).toBeNull();
+  });
+
+  it("identifies the lowest per-100g available pack as Best Value", () => {
+    expect(
+      findBestValueVariantId([
+        { id: "v250", pricePaise: 84900, netWeightG: 250, availableQty: 10 },
+        { id: "v500", pricePaise: 162500, netWeightG: 500, availableQty: 5 },
+        { id: "v1000", pricePaise: 314900, netWeightG: 1000, availableQty: 0 },
+      ]),
+    ).toBe("v500");
+
+    expect(
+      findBestValueVariantId([{ id: "v250", pricePaise: 84900, netWeightG: 250, availableQty: 10 }]),
+    ).toBeNull();
   });
 });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Gift,
   Globe,
@@ -22,6 +22,7 @@ import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { computeFreeShippingProgress } from "@/lib/trust-helpers";
 import { useCart } from "./CartContext";
+import { useLanguage } from "./LanguageContext";
 
 interface StorefrontShellProps {
   children: ReactNode;
@@ -29,12 +30,10 @@ interface StorefrontShellProps {
   onSearchChange?: (q: string) => void;
 }
 
-const LANG_KEY = "dff_lang_pref_v1";
-
 const SHELL_COPY = {
   en: {
     announcement:
-      "Chirasvi Retail Pvt. Ltd. • Dry Fruit Farm — Transparent per-100g pricing & verified checkout delivery (no PIN gate on browsing)",
+      "Chirasvi Retail Pvt. Ltd. • Dry Fruit Farm — FREE Delivery on ₹1,499+ • Transparent per-100g pricing • Zero PIN gate",
     searchPlaceholder: "Search almonds, badam, kaju, akhrot, khajoor...",
     gifting: "Gifting",
     stores: "Stores",
@@ -45,7 +44,7 @@ const SHELL_COPY = {
   },
   hi: {
     announcement:
-      "चिरस्वी रिटेल प्रा. लि. • ड्राई फ्रूट फार्म — पारदर्शी प्रति-100 ग्राम मूल्य और चेकआउट पर स्वतः पिन सत्यापन",
+      "चिरस्वी रिटेल प्रा. लि. • ड्राई फ्रूट फार्म — ₹1,499+ पर मुफ़्त डिलीवरी • पारदर्शी प्रति-100 ग्राम मूल्य • कोई पिन-गेट नहीं",
     searchPlaceholder: "बादाम, काजू, अखरोट, खजूर या SKU खोजें...",
     gifting: "उपहार",
     stores: "स्टोर्स",
@@ -66,26 +65,7 @@ export function StorefrontShell({
     useCart();
   const [couponInput, setCouponInput] = useState("");
   const [localSearch, setLocalSearch] = useState(searchQuery ?? "");
-  const [lang, setLang] = useState<"en" | "hi">("en");
-
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(LANG_KEY);
-      if (saved === "hi" || saved === "en") setLang(saved);
-    } catch {
-      // Ignore
-    }
-  }, []);
-
-  const toggleLang = () => {
-    const next = lang === "en" ? "hi" : "en";
-    setLang(next);
-    try {
-      window.localStorage.setItem(LANG_KEY, next);
-    } catch {
-      // Ignore
-    }
-  };
+  const { lang, toggleLang } = useLanguage();
 
   const t = SHELL_COPY[lang];
   const currentSearch = onSearchChange ? (searchQuery ?? "") : localSearch;
@@ -300,23 +280,50 @@ export function StorefrontShell({
           }}
         >
           <div>
-            <strong style={{ color: dffColors.brandGold }}>Chirasvi Retail Private Limited</strong>
+            <strong style={{ color: dffColors.brandGold }}>
+              {lang === "hi" ? "चिरस्वी रिटेल प्राइवेट लिमिटेड" : "Chirasvi Retail Private Limited"}
+            </strong>
             <p style={{ color: dffColors.champagne, marginTop: "8px" }}>
-              Dry Fruit Farm — Own-product D2C store. Honest grading, verified food disclosures,
-              and GST-compliant invoicing.
+              {lang === "hi"
+                ? "ड्राई फ्रूट फार्म — 100% शुद्ध ग्रेडेड ड्राई फ्रूट्स, पारदर्शी प्रति-100 ग्राम मूल्य और GST इनवॉइसिंग।"
+                : "Dry Fruit Farm — Own-product D2C store. Honest grading, verified food disclosures, and GST-compliant invoicing."}
             </p>
           </div>
           <div>
-            <strong style={{ color: dffColors.white }}>Verified Retail Stores</strong>
+            <strong style={{ color: dffColors.white }}>
+              {lang === "hi" ? "सत्यापित रिटेल स्टोर्स" : "Verified Retail Stores"}
+            </strong>
             <p style={{ color: dffColors.champagne, marginTop: "8px" }}>
-              Central Warehouse (Jaipur) • 4 Jaipur Stores • 2 Jodhpur Stores
+              {lang === "hi"
+                ? "जयपुर सेंट्रल वेयरहाउस • 4 जयपुर स्टोर्स • 2 जोधपुर स्टोर्स"
+                : "Central Warehouse (Jaipur) • 4 Jaipur Stores • 2 Jodhpur Stores"}
             </p>
             <Link href="/stores" style={{ color: dffColors.brandGold, fontWeight: 600, textDecoration: "underline" }}>
-              View Locations &amp; Trust Center →
+              {lang === "hi" ? "स्टोर लोकेशन और ट्रस्ट सेंटर देखें →" : "View Locations & Trust Center →"}
             </Link>
           </div>
           <div>
-            <strong style={{ color: dffColors.white }}>Quick Links &amp; Policies</strong>
+            <strong style={{ color: dffColors.white }}>
+              {lang === "hi" ? "जयपुर कस्टमर केयर डेस्क" : "Jaipur Customer Care Desk"}
+            </strong>
+            <p style={{ color: dffColors.champagne, marginTop: "8px", marginBottom: "6px" }}>
+              {lang === "hi"
+                ? "सोम–शनि, सुबह 10:00 – शाम 7:00 IST • 48-घंटे सील व फ्रेशनेस रिप्लेसमेंट गारंटी"
+                : "Mon–Sat, 10:00 AM – 7:00 PM IST • 48-Hour Seal & Freshness Replacement Guarantee"}
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+              <Link href="/account" style={{ color: dffColors.brandGold, fontWeight: 600, textDecoration: "underline" }}>
+                Order Support Ticket
+              </Link>
+              <Link href="/gifting" style={{ color: dffColors.champagne, textDecoration: "underline" }}>
+                Bulk / Corporate Desk
+              </Link>
+            </div>
+          </div>
+          <div>
+            <strong style={{ color: dffColors.white }}>
+              {lang === "hi" ? "त्वरित लिंक व नीतियाँ" : "Quick Links & Policies"}
+            </strong>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 14px", marginTop: "8px" }}>
               <Link href="/collections/all" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Shop All</Link>
               <Link href="/gifting" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Gifting</Link>

@@ -185,11 +185,14 @@ export default function CheckoutPage() {
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
   const [pinCode, setPinCode] = useState("");
   const [city, setCity] = useState("");
   const [stateName, setStateName] = useState("");
   const [line1, setLine1] = useState("");
   const [landmark, setLandmark] = useState("");
+  const [showGiftNote, setShowGiftNote] = useState(false);
+  const [giftNote, setGiftNote] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(false); // Never prechecked (V1.3 Sec 06)
   const [savedAddresses, setSavedAddresses] = useState<
     Array<{
@@ -482,6 +485,7 @@ export default function CheckoutPage() {
                 prefill: {
                   name: name.trim(),
                   contact: phone.trim(),
+                  ...(guestEmail.trim() ? { email: guestEmail.trim() } : {}),
                 },
                 theme: { color: "#020515" },
                 handler: async (resp: {
@@ -740,10 +744,19 @@ export default function CheckoutPage() {
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "8px", fontSize: "0.8125rem", marginBottom: "12px" }}>
                     <div><strong>Order / Invoice Ref:</strong><br />{confirmedOrder.orderId}</div>
-                    <div><strong>Billed To:</strong><br />{name || "Verified Buyer"} ({phone || "On File"})</div>
+                    <div>
+                      <strong>Billed To:</strong><br />
+                      {name || "Verified Buyer"} ({phone || "On File"})
+                      {guestEmail.trim() ? <><br />{guestEmail.trim()}</> : null}
+                    </div>
                     <div><strong>Destination:</strong><br />{city || "Jaipur"}, {stateName || "Rajasthan"} — {pinCode || "302001"}</div>
                     <div><strong>Payment:</strong><br />{confirmedOrder.paymentStatus}</div>
                   </div>
+                  {giftNote.trim() && (
+                    <div style={{ marginBottom: "10px", padding: "8px 10px", borderRadius: "6px", backgroundColor: dffColors.white, border: `1px dashed ${dffColors.brandGold}`, fontSize: "0.78rem" }}>
+                      <strong>Included Gift / Delivery Note:</strong> {giftNote.trim()}
+                    </div>
+                  )}
                   <div style={{ fontSize: "0.8125rem", borderTop: `1px solid ${dffColors.border}`, paddingTop: "10px", display: "grid", gap: "4px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between" }}>
                       <span>Taxable Value</span>
@@ -1153,6 +1166,53 @@ export default function CheckoutPage() {
                       />
                     </label>
                   </div>
+
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
+                      Email for GST Invoice &amp; Tracking Copy (Optional)
+                      <input
+                        type="email"
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                      />
+                    </label>
+                    <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowGiftNote((s) => !s)}
+                        style={{
+                          minHeight: "44px",
+                          padding: "8px 12px",
+                          borderRadius: "6px",
+                          border: `1px dashed ${dffColors.brandNavy}`,
+                          backgroundColor: showGiftNote ? dffColors.champagne : dffColors.ivory,
+                          color: dffColors.brandNavy,
+                          fontSize: "0.8125rem",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          textAlign: "left",
+                        }}
+                      >
+                        {showGiftNote ? "− Hide Gift / Delivery Note" : "+ Add Free Gift Card Note / Delivery Instruction"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showGiftNote && (
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600 }}>
+                      Free Gift Message or Delivery Instruction (Printed on Packing Slip — Zero Price Shown if Gift)
+                      <textarea
+                        rows={2}
+                        maxLength={220}
+                        value={giftNote}
+                        onChange={(e) => setGiftNote(e.target.value)}
+                        placeholder="e.g., Wishing you good health & festive warmth! Please call before delivery."
+                        style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontFamily: "inherit", fontSize: "0.8125rem" }}
+                      />
+                    </label>
+                  )}
 
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8125rem", color: dffColors.mutedText, cursor: "pointer" }}>
                     <input
