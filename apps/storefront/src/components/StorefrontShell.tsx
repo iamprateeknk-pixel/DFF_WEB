@@ -311,12 +311,20 @@ export function StorefrontShell({
             <p style={{ color: dffColors.champagne, marginTop: "8px" }}>
               Central Warehouse (Jaipur) • 4 Jaipur Stores • 2 Jodhpur Stores
             </p>
+            <Link href="/stores" style={{ color: dffColors.brandGold, fontWeight: 600, textDecoration: "underline" }}>
+              View Locations &amp; Trust Center →
+            </Link>
           </div>
           <div>
-            <strong style={{ color: dffColors.white }}>Trust &amp; Policies</strong>
-            <p style={{ color: dffColors.champagne, marginTop: "8px" }}>
-              Purchase-linked reviews only • Transparent checkout fees • Branded parcel tracking
-            </p>
+            <strong style={{ color: dffColors.white }}>Quick Links &amp; Policies</strong>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 14px", marginTop: "8px" }}>
+              <Link href="/collections/all" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Shop All</Link>
+              <Link href="/gifting" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Gifting</Link>
+              <Link href="/journal" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Journal</Link>
+              <Link href="/track" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Track Order</Link>
+              <Link href="/account" style={{ color: dffColors.champagne, textDecoration: "underline" }}>My Account</Link>
+              <Link href="/stores" style={{ color: dffColors.champagne, textDecoration: "underline" }}>Shipping &amp; DPDP</Link>
+            </div>
           </div>
         </div>
       </footer>

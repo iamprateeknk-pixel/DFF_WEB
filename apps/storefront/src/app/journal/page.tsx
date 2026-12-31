@@ -115,17 +115,31 @@ export default function JournalPage() {
               )}
 
               {a.related_product_slugs.length > 0 && (
-                <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", fontSize: "0.8125rem" }}>
+                <div style={{ marginTop: "12px", display: "flex", gap: "8px", flexWrap: "wrap", fontSize: "0.8125rem", alignItems: "center" }}>
                   <span style={{ color: dffColors.mutedText }}>Related Packs:</span>
-                  {a.related_product_slugs.map((slug) => (
-                    <Link
-                      key={slug}
-                      href={`/products/${slug}`}
-                      style={{ color: dffColors.brandNavy, fontWeight: 600, textDecoration: "underline" }}
-                    >
-                      /products/{slug}
-                    </Link>
-                  ))}
+                  {a.related_product_slugs.map((slug) => {
+                    const label = slug
+                      .split("-")
+                      .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : ""))
+                      .join(" ");
+                    return (
+                      <Link
+                        key={slug}
+                        href={`/products/${slug}`}
+                        style={{
+                          color: dffColors.brandNavy,
+                          fontWeight: 600,
+                          textDecoration: "underline",
+                          padding: "2px 8px",
+                          borderRadius: "999px",
+                          backgroundColor: dffColors.ivory,
+                          border: `1px solid ${dffColors.border}`,
+                        }}
+                      >
+                        {label}
+                      </Link>
+                    );
+                  })}
                 </div>
               )}
             </article>

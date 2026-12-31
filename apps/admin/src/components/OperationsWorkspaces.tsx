@@ -52,7 +52,7 @@ export function CatalogueWorkspace({ session }: { session: AdminStaffSession }) 
   const [prodPriceRs, setProdPriceRs] = useState(465);
 
   const [csvText, setCsvText] = useState(
-    "sku,name,category_id,net_weight_g,gross_weight_g,mrp_paise,price_paise,hsn_code,gst_rate_bps\nDFF-ANJEER-250G,Afghan Jumbo Anjeer Figs,cat_dates,250,295,58000,49900,08042020,500",
+    "sku,slug,name,category_id,net_weight_g,gross_weight_g,mrp_paise,price_paise,hsn_code,gst_rate_bps\nDFF-ANJEER-250G,afghan-jumbo-anjeer-figs,Afghan Jumbo Anjeer Figs,cat_dates,250,295,58000,49900,08042020,500",
   );
   const [csvReport, setCsvReport] = useState<string | null>(null);
 
@@ -219,17 +219,29 @@ export function CatalogueWorkspace({ session }: { session: AdminStaffSession }) 
           </button>
         </form>
 
-        <form onSubmit={handleCreateProduct} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "grid", gap: "8px" }}>
+        <form onSubmit={handleCreateProduct} style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "grid", gap: "8px", minWidth: 0 }}>
           <strong style={{ fontSize: "0.9375rem" }}>Publish New SKU &amp; Hindi/Hinglish Aliases</strong>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: "8px" }}>
-            <input required value={prodName} onChange={(e) => setProdName(e.target.value)} placeholder="Product Name (e.g. Roasted Pistachios)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-            <input value={prodSku} onChange={(e) => setProdSku(e.target.value)} placeholder="SKU (optional)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 130px)", gap: "8px" }}>
+            <input required value={prodName} onChange={(e) => setProdName(e.target.value)} placeholder="Product Name (e.g. Roasted Pistachios)" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            <input value={prodSku} onChange={(e) => setProdSku(e.target.value)} placeholder="SKU (optional)" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 80px 80px 90px", gap: "6px" }}>
-            <input value={prodAliases} onChange={(e) => setProdAliases(e.target.value)} placeholder="Aliases (pista, पिस्ता)" style={{ minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-            <input type="number" value={prodNetG} onChange={(e) => setProdNetG(Number(e.target.value) || 250)} title="Net g" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-            <input type="number" value={prodGrossG} onChange={(e) => setProdGrossG(Number(e.target.value) || 295)} title="Gross g" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
-            <input type="number" value={prodPriceRs} onChange={(e) => setProdPriceRs(Number(e.target.value) || 450)} title="Price ₹" style={{ minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(90px, 1fr))", gap: "6px" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
+              Aliases
+              <input value={prodAliases} onChange={(e) => setProdAliases(e.target.value)} placeholder="pista, पिस्ता" style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
+              Net (g)
+              <input type="number" value={prodNetG} onChange={(e) => setProdNetG(Number(e.target.value) || 250)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
+              Gross (g)
+              <input type="number" value={prodGrossG} onChange={(e) => setProdGrossG(Number(e.target.value) || 295)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
+              Price (₹)
+              <input type="number" value={prodPriceRs} onChange={(e) => setProdPriceRs(Number(e.target.value) || 450)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+            </label>
           </div>
           <button type="submit" style={{ minHeight: "38px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
             Publish SKU Live
@@ -644,8 +656,14 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
         <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "18px", display: "flex", flexDirection: "column", gap: "8px" }}>
           <strong>Corporate Quotations ({fin?.quotations.length ?? 0})</strong>
-          <input value={quoteCompany} onChange={(e) => setQuoteCompany(e.target.value)} style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
-          <input type="number" value={quoteBoxes} onChange={(e) => setQuoteBoxes(Number(e.target.value) || 10)} style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.75rem", fontWeight: 600 }}>
+            Company / Client Name
+            <input value={quoteCompany} onChange={(e) => setQuoteCompany(e.target.value)} style={{ width: "100%", boxSizing: "border-box", minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: "3px", fontSize: "0.75rem", fontWeight: 600 }}>
+            Gift Box Quantity
+            <input type="number" value={quoteBoxes} onChange={(e) => setQuoteBoxes(Number(e.target.value) || 10)} style={{ width: "100%", boxSizing: "border-box", minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.8125rem" }} />
+          </label>
           <button type="button" onClick={() => void createQuotation()} style={{ minHeight: "36px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}>
             Generate GST Quotation
           </button>

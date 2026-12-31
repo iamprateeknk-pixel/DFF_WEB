@@ -28,13 +28,15 @@ export default function CartPage() {
   } = useCart();
   const [couponInput, setCouponInput] = useState("");
 
-  const inCartVariantIds = new Set(cart.lines.map((l) => l.variantId));
-  const pairedSuggestions = SYNTHETIC_PRODUCTS.flatMap((p) =>
-    p.variants
-      .filter((v) => v.availableQty > 0 && !inCartVariantIds.has(v.id))
-      .slice(0, 1)
-      .map((v) => ({ product: p, variant: v })),
-  ).slice(0, 3);
+  const inCartProductIds = new Set(cart.lines.map((l) => l.productId));
+  const pairedSuggestions = SYNTHETIC_PRODUCTS.filter((p) => !inCartProductIds.has(p.id))
+    .flatMap((p) =>
+      p.variants
+        .filter((v) => v.availableQty > 0)
+        .slice(0, 1)
+        .map((v) => ({ product: p, variant: v })),
+    )
+    .slice(0, 3);
 
   return (
     <StorefrontShell>

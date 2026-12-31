@@ -169,21 +169,21 @@ export function CouponStudioWorkspace({ session }: { session: AdminStaffSession 
             </h2>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 110px", gap: "8px" }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 96px)", gap: "8px" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600, minWidth: 0 }}>
               Coupon Code
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
-                style={{ minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
               />
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600, minWidth: 0 }}>
               Rule Type
               <select
                 value={discountType}
                 onChange={(e) => setDiscountType(e.target.value as typeof discountType)}
-                style={{ minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
               >
                 <option value="percentage">Percentage (bps)</option>
                 <option value="fixed">Fixed (paise)</option>
@@ -192,13 +192,13 @@ export function CouponStudioWorkspace({ session }: { session: AdminStaffSession 
                 <option value="bundle_qty">Bundle Qty</option>
               </select>
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.75rem", fontWeight: 600, minWidth: 0 }}>
               Value
               <input
                 type="number"
                 value={discountVal}
                 onChange={(e) => setDiscountVal(Number(e.target.value) || 0)}
-                style={{ minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
+                style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "36px", padding: "6px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
               />
             </label>
           </div>
@@ -299,29 +299,29 @@ export function CouponStudioWorkspace({ session }: { session: AdminStaffSession 
             </div>
           )}
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1fr", gap: "6px" }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(92px, 1fr))", gap: "8px" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
               Min (₹)
-              <input type="number" value={minSpendRs} onChange={(e) => setMinSpendRs(Number(e.target.value) || 0)} style={{ minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+              <input type="number" value={minSpendRs} onChange={(e) => setMinSpendRs(Number(e.target.value) || 0)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
               Cap (₹)
-              <input type="number" value={maxDiscountRs} onChange={(e) => setMaxDiscountRs(Number(e.target.value) || 0)} style={{ minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+              <input type="number" value={maxDiscountRs} onChange={(e) => setMaxDiscountRs(Number(e.target.value) || 0)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
               Scope
-              <select value={visibility} onChange={(e) => setVisibility(e.target.value as "public" | "private")} style={{ minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}>
+              <select value={visibility} onChange={(e) => setVisibility(e.target.value as "public" | "private")} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}>
                 <option value="public">Public</option>
                 <option value="private">Private</option>
               </select>
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
               BG Hex
-              <input value={bgHex} onChange={(e) => setBgHex(e.target.value)} style={{ minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+              <input value={bgHex} onChange={(e) => setBgHex(e.target.value)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
             </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600 }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.7rem", fontWeight: 600, minWidth: 0 }}>
               Text Hex
-              <input value={textHex} onChange={(e) => setTextHex(e.target.value)} style={{ minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
+              <input value={textHex} onChange={(e) => setTextHex(e.target.value)} style={{ width: "100%", minWidth: 0, boxSizing: "border-box", minHeight: "34px", padding: "4px 6px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }} />
             </label>
           </div>
 

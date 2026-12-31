@@ -212,6 +212,7 @@ export default function CheckoutPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pendingPrepaid, setPendingPrepaid] = useState<PendingPrepaidAttempt | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSummary | null>(null);
+  const [showInvoiceModal, setShowInvoiceModal] = useState(false);
 
   const latestRequestId = useRef(0);
 
@@ -667,8 +668,9 @@ export default function CheckoutPage() {
               >
                 <Truck size={16} /> Open Branded Tracking
               </Link>
-              <Link
-                href="/account"
+              <button
+                type="button"
+                onClick={() => setShowInvoiceModal(true)}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -680,10 +682,11 @@ export default function CheckoutPage() {
                   backgroundColor: dffColors.champagne,
                   color: dffColors.brandNavy,
                   fontWeight: 600,
+                  cursor: "pointer",
                 }}
               >
-                <FileText size={16} /> View Order &amp; GST Invoice
-              </Link>
+                <FileText size={16} /> View / Print GST Invoice
+              </button>
               <Link
                 href="/"
                 style={{
@@ -700,6 +703,92 @@ export default function CheckoutPage() {
                 Continue Shopping
               </Link>
             </div>
+
+            {showInvoiceModal && (() => {
+              const taxablePaise = Math.round(confirmedOrder.totalPaise / 1.05);
+              const gstPaise = confirmedOrder.totalPaise - taxablePaise;
+              const isIntraState = (stateName || "Rajasthan").trim().toLowerCase() === "rajasthan";
+              return (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="GST Tax Invoice"
+                  style={{
+                    marginTop: "20px",
+                    padding: "20px",
+                    borderRadius: "8px",
+                    border: `2px solid ${dffColors.brandNavy}`,
+                    backgroundColor: dffColors.ivory,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", borderBottom: `1px solid ${dffColors.border}`, paddingBottom: "10px", marginBottom: "12px" }}>
+                    <div>
+                      <strong style={{ fontSize: "1rem", color: dffColors.brandNavy }}>
+                        TAX INVOICE — Chirasvi Retail Private Limited (Dry Fruit Farm)
+                      </strong>
+                      <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
+                        Jaipur Central Warehouse, Rajasthan (302001) • HSN 0802 / 0804 • 5% GST Included
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowInvoiceModal(false)}
+                      style={{ border: `1px solid ${dffColors.border}`, background: dffColors.white, borderRadius: "4px", padding: "4px 10px", fontSize: "0.75rem", cursor: "pointer" }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "8px", fontSize: "0.8125rem", marginBottom: "12px" }}>
+                    <div><strong>Order / Invoice Ref:</strong><br />{confirmedOrder.orderId}</div>
+                    <div><strong>Billed To:</strong><br />{name || "Verified Buyer"} ({phone || "On File"})</div>
+                    <div><strong>Destination:</strong><br />{city || "Jaipur"}, {stateName || "Rajasthan"} — {pinCode || "302001"}</div>
+                    <div><strong>Payment:</strong><br />{confirmedOrder.paymentStatus}</div>
+                  </div>
+                  <div style={{ fontSize: "0.8125rem", borderTop: `1px solid ${dffColors.border}`, paddingTop: "10px", display: "grid", gap: "4px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span>Taxable Value</span>
+                      <span>{formatPaiseToInr(taxablePaise)}</span>
+                    </div>
+                    {isIntraState ? (
+                      <>
+                        <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.mutedText }}>
+                          <span>CGST (2.5%)</span>
+                          <span>{formatPaiseToInr(Math.floor(gstPaise / 2))}</span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.mutedText }}>
+                          <span>SGST (2.5%)</span>
+                          <span>{formatPaiseToInr(gstPaise - Math.floor(gstPaise / 2))}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.mutedText }}>
+                        <span>IGST (5.0%)</span>
+                        <span>{formatPaiseToInr(gstPaise)}</span>
+                      </div>
+                    )}
+                    <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: "0.9375rem", borderTop: `1px solid ${dffColors.border}`, paddingTop: "6px", marginTop: "4px" }}>
+                      <span>Grand Total (Incl. GST)</span>
+                      <span>{formatPaiseToInr(confirmedOrder.totalPaise)}</span>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "10px", marginTop: "14px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      style={{ minHeight: "38px", padding: "0 16px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 700, cursor: "pointer" }}
+                    >
+                      Print / Save PDF Invoice
+                    </button>
+                    <Link
+                      href="/account"
+                      style={{ display: "inline-flex", alignItems: "center", minHeight: "38px", padding: "0 14px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.white, fontSize: "0.8125rem", fontWeight: 600 }}
+                    >
+                      Open My Account Orders
+                    </Link>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
         </main>
       </StorefrontShell>

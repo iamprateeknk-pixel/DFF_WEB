@@ -60,6 +60,7 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
   const [simPin, setSimPin] = useState("302001");
   const [simWeightG, setSimWeightG] = useState(1000);
   const [simMode, setSimMode] = useState<"prepaid" | "cod">("prepaid");
+  const [simBanner, setSimBanner] = useState<string | null>(null);
   const [liveRates, setLiveRates] = useState<
     Array<{
       provider: string;
@@ -89,12 +90,12 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
     if (res.ok) {
       if (Array.isArray(res.data.eligible_quotes)) {
         setLiveRates(res.data.eligible_quotes);
-        setStatusBanner(
+        setSimBanner(
           `Compared live rates across Blue Dart, Delhivery, Shiprocket & Shipmozo: ${res.data.eligible_quotes.length} eligible option(s).`,
         );
       }
     } else {
-      setStatusBanner(`Rate check (${res.status}): ${res.message}`);
+      setSimBanner(`Rate check (${res.status}): ${res.message}`);
     }
   };
 
@@ -454,25 +455,55 @@ export function CourierPolicyWorkspace({ session }: { session: AdminStaffSession
           </label>
         </div>
 
-        {liveRates.length > 0 && (
-          <div style={{ marginBottom: "14px", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}` }}>
-            <div style={{ fontSize: "0.75rem", fontWeight: 700, marginBottom: "8px", color: dffColors.brandNavy }}>
-              Live Provider Rate Comparison ({liveRates.length} eligible services):
-            </div>
-            <div style={{ display: "grid", gap: "6px" }}>
-              {liveRates.map((r) => (
-                <div key={r.provider_service_id} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", fontSize: "0.8125rem", padding: "6px 8px", borderRadius: "4px", backgroundColor: dffColors.white }}>
-                  <span>
-                    <strong style={{ textTransform: "uppercase" }}>[{r.provider}]</strong> {r.service_name} ({r.mode})
-                  </span>
-                  <span>
-                    <strong>{formatPaiseToInr(r.freight_paise)}</strong> • {r.eta_days}d ETA • {r.cod_supported ? "COD OK" : "Prepaid Only"}
-                  </span>
-                </div>
-              ))}
-            </div>
+        {simBanner && (
+          <div style={{ marginBottom: "12px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>
+            {simBanner}
           </div>
         )}
+
+        {liveRates.length > 0 && (() => {
+          const minFreight = Math.min(...liveRates.map((r) => r.freight_paise));
+          const minEta = Math.min(...liveRates.map((r) => r.eta_days));
+          return (
+            <div style={{ marginBottom: "14px", padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}` }}>
+              <div style={{ fontSize: "0.75rem", fontWeight: 700, marginBottom: "8px", color: dffColors.brandNavy }}>
+                Live Provider Rate Comparison ({liveRates.length} eligible services):
+              </div>
+              <div style={{ display: "grid", gap: "6px" }}>
+                {liveRates.map((r, idx) => {
+                  const isRecommended = idx === 0;
+                  const isCheapest = r.freight_paise === minFreight;
+                  const isFastest = r.eta_days === minEta;
+                  return (
+                    <div key={r.provider_service_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", fontSize: "0.8125rem", padding: "8px 10px", borderRadius: "4px", backgroundColor: dffColors.white, border: isRecommended ? `1px solid ${dffColors.brandNavy}` : `1px solid ${dffColors.border}` }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
+                        <strong style={{ textTransform: "uppercase" }}>[{r.provider}]</strong> {r.service_name} ({r.mode})
+                        {isRecommended && (
+                          <span style={{ fontSize: "0.6875rem", fontWeight: 700, padding: "2px 6px", borderRadius: "999px", backgroundColor: dffColors.brandNavy, color: dffColors.white }}>
+                            Recommended
+                          </span>
+                        )}
+                        {isCheapest && (
+                          <span style={{ fontSize: "0.6875rem", fontWeight: 700, padding: "2px 6px", borderRadius: "999px", backgroundColor: "#EEF5EF", color: dffColors.sage, border: `1px solid ${dffColors.sage}` }}>
+                            Cheapest
+                          </span>
+                        )}
+                        {isFastest && (
+                          <span style={{ fontSize: "0.6875rem", fontWeight: 700, padding: "2px 6px", borderRadius: "999px", backgroundColor: "#FFFBEB", color: "#92400E", border: "1px solid #D97706" }}>
+                            Fastest
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        <strong>{formatPaiseToInr(r.freight_paise)}</strong> • {r.eta_days}d ETA • {r.cod_supported ? "COD OK" : "Prepaid Only"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {eligibleSimulation.length === 0 ? (
           <div

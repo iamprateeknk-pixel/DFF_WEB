@@ -13,6 +13,7 @@ export interface FulfillmentOrderRecord {
   expected_sku: string;
   expected_qty: number;
   picked_lot_id: string | null;
+  picked_lot_expiry?: string | null;
   packed_gross_weight_g: number | null;
   fulfillment_status: FulfillmentStatus;
   parcel_id: string | null;
@@ -78,6 +79,7 @@ export class WarehouseFulfillmentService {
     }
 
     rec.picked_lot_id = params.lot_id;
+    rec.picked_lot_expiry = params.lot_expiry_iso;
     rec.fulfillment_status = "picked";
     return { ok: true };
   }
@@ -145,6 +147,22 @@ export class WarehouseFulfillmentService {
     rec.fulfillment_status = "handed_over";
     rec.parcel_status = "picked_up";
     return true;
+  }
+
+  /** Syncs live courier parcel status onto the matching warehouse fulfillment record. */
+  syncParcelStatus(fulfillmentOrParcelId: string, status: ParcelStatus): boolean {
+    const direct = this.fulfillments.get(fulfillmentOrParcelId);
+    if (direct) {
+      direct.parcel_status = status;
+      return true;
+    }
+    for (const rec of this.fulfillments.values()) {
+      if (rec.parcel_id === fulfillmentOrParcelId || rec.awb_number === fulfillmentOrParcelId) {
+        rec.parcel_status = status;
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Food returns ALWAYS enter quarantine; never auto-restocked (T08). */

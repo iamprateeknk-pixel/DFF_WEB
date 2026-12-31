@@ -481,7 +481,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       {
         staff: { id: principal.id, roles: principal.roles, mfa_verified: principal.mfaVerified },
         kpis: {
-          verified_orders_count: allOrders.length,
+          verified_orders_count: Math.max(allOrders.length, netSales.order_count),
           net_sales_paise: netSales.net_sales_paise,
           pending_fulfillment_count: pendingQcOrPack,
           active_couriers: activeCouriers,
@@ -1549,6 +1549,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         parcel_id: parcelId,
         trackingService: deps.tracking,
       });
+      deps.warehouse?.syncParcelStatus(parcelOrFulfillmentId, synced.tracking.current_status);
       deps.audit?.record({
         actor_id: principal.id,
         actor_realm: "staff",
@@ -1627,10 +1628,18 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         .replace(/"/g, "&quot;");
 
     const orderId = esc(fulfillment?.order_id ?? fulfillmentId);
+    const matchedOrder = fulfillment ? orders.get(fulfillment.order_id) : undefined;
+    const shipToText = esc(
+      url.searchParams.get("to") ??
+        (matchedOrder
+          ? `Order ${matchedOrder.order_id} • ${matchedOrder.payment_method.toUpperCase()} • Verified Recipient`
+          : "Verified Customer — Destination PIN on Manifest"),
+    );
     const sku = esc(fulfillment?.expected_sku ?? "DFF-PACK");
     const qty = fulfillment?.expected_qty ?? 1;
     const grossG = fulfillment?.packed_gross_weight_g ?? 560;
     const lotId = esc(fulfillment?.picked_lot_id ?? "LOT-2026-JPR");
+    const lotExpiry = esc(fulfillment?.picked_lot_expiry ?? "FEFO Verified");
     const safeAwb = esc(awb);
     const safeProvider = esc(provider);
 
@@ -1646,6 +1655,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
   .label { max-width: 420px; margin: 0 auto; background: #fff; border: 2px solid #020515; border-radius: 8px; padding: 16px; }
   .bar { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #020515; padding-bottom: 8px; margin-bottom: 12px; }
   .awb { font-family: monospace; font-size: 1.25rem; font-weight: 800; letter-spacing: 0.1em; padding: 10px; text-align: center; background: #f3f4f6; border: 1px dashed #020515; margin: 12px 0; }
+  .addr { font-size: 0.78rem; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; margin-bottom: 8px; background: #f9fafb; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8125rem; }
   .btn { margin-top: 14px; width: 100%; padding: 10px; border: none; border-radius: 6px; background: #020515; color: #fff; font-weight: 700; cursor: pointer; }
   @media print { .btn { display: none; } body { background: #fff; margin: 0; } }
@@ -1657,13 +1667,14 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       <strong>DRY FRUIT FARM • 4x6 LABEL</strong>
       <span>${safeProvider}</span>
     </div>
+    <div class="addr"><strong>SHIP TO:</strong> ${shipToText}</div>
     <div style="font-size:0.75rem;color:#4b5563;">SHIP FROM: Chirasvi Retail Pvt. Ltd., Jaipur HQ, Rajasthan 302001</div>
     <div class="awb">AWB: ${safeAwb}</div>
     <div class="grid">
       <div><strong>Order ID:</strong><br/>${orderId}</div>
       <div><strong>Gross Weight:</strong><br/>${grossG} g</div>
       <div><strong>SKU / Qty:</strong><br/>${sku} × ${qty}</div>
-      <div><strong>FEFO Lot:</strong><br/>${lotId}</div>
+      <div><strong>FEFO Lot / Exp:</strong><br/>${lotId} (${lotExpiry})</div>
     </div>
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #d1d5db;font-size:0.75rem;">
       Food Safety: Handle dry • Nitrogen-flushed pouch • Keep away from direct heat.

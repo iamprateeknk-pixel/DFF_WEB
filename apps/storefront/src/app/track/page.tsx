@@ -222,7 +222,10 @@ function TrackingLookupInner() {
                       textTransform: "uppercase",
                     }}
                   >
-                    Status: {parcel.current_status.replace(/_/g, " ")}
+                    Status:{" "}
+                    {parcel.awb_number === "PENDING"
+                      ? "Packing at Jaipur HQ (Awaiting AWB)"
+                      : parcel.current_status.replace(/_/g, " ")}
                   </div>
                   <div style={{ color: dffColors.mutedText, display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "4px" }}>
                     <Clock size={14} /> Synced {formatUtcToIst(parcel.last_synced_at)}
@@ -230,6 +233,60 @@ function TrackingLookupInner() {
                   </div>
                 </div>
               </div>
+
+              {/* 5-Step Live Milestone Progress Bar */}
+              {(() => {
+                const steps = [
+                  { key: "confirmed", label: "Order Confirmed" },
+                  { key: "awb_assigned", label: "Packed & AWB" },
+                  { key: "picked_up", label: "Picked Up" },
+                  { key: "in_transit", label: "In Transit" },
+                  { key: "delivered", label: "Delivered" },
+                ];
+                const rank =
+                  parcel.awb_number === "PENDING"
+                    ? 0
+                    : parcel.current_status === "delivered"
+                      ? 4
+                      : parcel.current_status === "out_for_delivery" || parcel.current_status === "in_transit"
+                        ? 3
+                        : parcel.current_status === "picked_up"
+                          ? 2
+                          : 1;
+                return (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+                      gap: "6px",
+                      marginTop: "14px",
+                      padding: "10px 12px",
+                      borderRadius: "6px",
+                      backgroundColor: dffColors.ivory,
+                      border: `1px solid ${dffColors.border}`,
+                    }}
+                  >
+                    {steps.map((s, sIdx) => {
+                      const done = sIdx <= rank;
+                      return (
+                        <div key={s.key} style={{ textAlign: "center", fontSize: "0.7rem" }}>
+                          <div
+                            style={{
+                              height: "6px",
+                              borderRadius: "999px",
+                              marginBottom: "6px",
+                              backgroundColor: done ? dffColors.sage : dffColors.border,
+                            }}
+                          />
+                          <span style={{ fontWeight: done ? 700 : 500, color: done ? dffColors.brandNavy : dffColors.mutedText }}>
+                            {s.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               {(isException || parcel.exception_resolution_note) && (
                 <div

@@ -58,7 +58,7 @@ export default function StoresAndTrustPage() {
               <h2 style={{ margin: 0, fontSize: "1.0625rem" }}>Shipping, Refund &amp; GST Terms</h2>
             </div>
             <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.875rem", color: dffColors.deepNavy, display: "flex", flexDirection: "column", gap: "6px" }}>
-              <li><strong>Transparent Fees:</strong> Standard delivery ₹65 (free on ₹999+ or eligible coupon); COD fee ₹40 where courier &amp; DFF policy permit. All fees shown before payment.</li>
+              <li><strong>Transparent Fees:</strong> Standard delivery ₹65 (FREE on orders ₹1,499+ or with coupon FREESHIP); COD fee ₹40 where courier &amp; DFF policy permit. All fees shown before payment.</li>
               <li><strong>Estimated vs. Guaranteed ETA:</strong> Shown date ranges are carrier estimates, not delivery guarantees.</li>
               <li><strong>Refunds &amp; Credit Notes:</strong> Full or partial refunds for damaged/wrong packs are reconciled against immutable GST invoices via bounded GST credit notes.</li>
             </ul>
