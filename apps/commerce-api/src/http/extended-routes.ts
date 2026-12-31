@@ -6,6 +6,7 @@ import { IndianPinSchema } from "@dff/validation";
 import type { ProductRecord } from "../modules/catalogue/catalogue-service.js";
 import type { PromotionPlacement, PromotionRule } from "../modules/promotion/promotion-engine.js";
 import { filterEligibleCouriers, type ProviderCourierQuote } from "../modules/fulfillment/courier-policy.js";
+import { isValidMarketplaceChannel } from "../modules/marketplace/marketplace-hub-service.js";
 import type { FacadeDeps, ConfirmedOrderRecord, ServerCartRecord } from "./facade-server.js";
 
 export interface ExtendedRouteContext {
@@ -1723,6 +1724,581 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       "X-Content-Type-Options": "nosniff",
     });
     res.end(html);
+    return true;
+  }
+
+  // =========================================================================
+  // G. Omnichannel E-Commerce & Quick-Commerce Marketplace Hub
+  //    (Amazon India, Flipkart, Meesho, Blinkit, Swiggy Instamart, Zepto, JioMart)
+  // =========================================================================
+
+  const requireAnyStaff = (perms: Permission[]): StaffPrincipal | null => {
+    const principal = deps.resolveStaffPrincipal?.(req) ?? null;
+    if (!principal || !perms.some((perm) => hasPermission(principal, perm))) {
+      err(403, "FORBIDDEN", `Staff permission (${perms.join(" or ")}) and MFA denied.`, false);
+      return null;
+    }
+    return principal;
+  };
+
+  if (method === "GET" && path === "/v1/admin/marketplaces/overview" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.read", "settings.technical"]);
+    if (!principal) return true;
+    json(200, deps.marketplaceHub.getOverview(), "private, no-store");
+    return true;
+  }
+
+  const mpChannelCfgMatch = /^\/v1\/admin\/marketplaces\/channels\/([^/]+)$/.exec(path);
+  if (mpChannelCfgMatch && method === "PATCH" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.manage", "settings.technical"]);
+    if (!principal) return true;
+    const ch = decodeURIComponent(mpChannelCfgMatch[1]!);
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const updated = deps.marketplaceHub.configureChannel(ch, {
+      enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+      seller_or_vendor_id:
+        typeof body.seller_or_vendor_id === "string" ? body.seller_or_vendor_id : undefined,
+      api_key_or_token:
+        typeof body.api_key_or_token === "string" ? body.api_key_or_token : undefined,
+      api_secret_or_refresh_token:
+        typeof body.api_secret_or_refresh_token === "string"
+          ? body.api_secret_or_refresh_token
+          : undefined,
+      webhook_secret: typeof body.webhook_secret === "string" ? body.webhook_secret : undefined,
+      default_location_id:
+        typeof body.default_location_id === "string" ? body.default_location_id : undefined,
+      allocation_pct:
+        body.allocation_pct !== undefined ? Number(body.allocation_pct) : undefined,
+      safety_buffer_units:
+        body.safety_buffer_units !== undefined ? Number(body.safety_buffer_units) : undefined,
+      min_shelf_life_pct:
+        body.min_shelf_life_pct !== undefined ? Number(body.min_shelf_life_pct) : undefined,
+      commission_bps:
+        body.commission_bps !== undefined ? Number(body.commission_bps) : undefined,
+      shipping_fee_paise_default:
+        body.shipping_fee_paise_default !== undefined
+          ? Number(body.shipping_fee_paise_default)
+          : undefined,
+      tcs_bps: body.tcs_bps !== undefined ? Number(body.tcs_bps) : undefined,
+      tds_bps: body.tds_bps !== undefined ? Number(body.tds_bps) : undefined,
+      auto_stock_sync:
+        typeof body.auto_stock_sync === "boolean" ? body.auto_stock_sync : undefined,
+      auto_invoice_on_pack:
+        typeof body.auto_invoice_on_pack === "boolean" ? body.auto_invoice_on_pack : undefined,
+    });
+    if (!updated) {
+      err(404, "CHANNEL_NOT_FOUND", "Channel configuration not found.", false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "marketplace.channel.configure",
+      resource_type: "marketplace_channel",
+      resource_id: ch,
+      after: {
+        enabled: updated.enabled,
+        mode: updated.mode,
+        allocation_pct: updated.allocation_pct,
+        safety_buffer_units: updated.safety_buffer_units,
+        min_shelf_life_pct: updated.min_shelf_life_pct,
+      },
+    });
+    json(200, { channel: updated }, "private, no-store");
+    return true;
+  }
+
+  const mpChannelTestMatch = /^\/v1\/admin\/marketplaces\/channels\/([^/]+)\/test$/.exec(path);
+  if (mpChannelTestMatch && method === "POST" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.manage", "settings.technical"]);
+    if (!principal) return true;
+    const ch = decodeURIComponent(mpChannelTestMatch[1]!);
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+      return true;
+    }
+    const result = await deps.marketplaceHub.testChannelConnection(ch);
+    json(200, { channel: ch, ...result }, "private, no-store");
+    return true;
+  }
+
+  const mpChannelPullMatch = /^\/v1\/admin\/marketplaces\/channels\/([^/]+)\/pull-orders$/.exec(path);
+  if (mpChannelPullMatch && method === "POST" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.manage", "orders.fulfill"]);
+    if (!principal) return true;
+    const ch = decodeURIComponent(mpChannelPullMatch[1]!);
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+      return true;
+    }
+    const pulled = await deps.marketplaceHub.pullChannelOrders(ch);
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "marketplace.orders.pull",
+      resource_type: "marketplace_channel",
+      resource_id: ch,
+      after: { pulled_count: pulled.pulled_count, mode: pulled.mode },
+    });
+    json(200, { channel: ch, ...pulled }, "private, no-store");
+    return true;
+  }
+
+  if (path === "/v1/admin/marketplaces/listings" && deps.marketplaceHub) {
+    if (method === "GET") {
+      const principal = requireAnyStaff(["marketplaces.read", "settings.technical"]);
+      if (!principal) return true;
+      const chParam = url.searchParams.get("channel") ?? "";
+      const ch = chParam && isValidMarketplaceChannel(chParam) ? chParam : undefined;
+      json(200, { listings: deps.marketplaceHub.listListings(ch) }, "private, no-store");
+      return true;
+    }
+    if (method === "POST") {
+      const principal = requireAnyStaff(["marketplaces.manage"]);
+      if (!principal) return true;
+      const body = await readJsonBody(req);
+      const ch = String(body.channel ?? "").trim();
+      if (!isValidMarketplaceChannel(ch)) {
+        err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+        return true;
+      }
+      const resUpsert = deps.marketplaceHub.upsertListing({
+        channel: ch,
+        internal_sku: String(body.internal_sku ?? ""),
+        external_listing_id: String(body.external_listing_id ?? ""),
+        external_sku: typeof body.external_sku === "string" ? body.external_sku : undefined,
+        ean_barcode: typeof body.ean_barcode === "string" ? body.ean_barcode : undefined,
+        channel_mrp_paise:
+          body.channel_mrp_paise !== undefined ? Number(body.channel_mrp_paise) : undefined,
+        channel_price_paise:
+          body.channel_price_paise !== undefined ? Number(body.channel_price_paise) : undefined,
+        buffer_override_units:
+          body.buffer_override_units !== undefined ? Number(body.buffer_override_units) : undefined,
+        active: typeof body.active === "boolean" ? body.active : true,
+      });
+      if (!resUpsert.ok) {
+        err(422, resUpsert.code, resUpsert.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.listing.upsert",
+        resource_type: "marketplace_listing",
+        resource_id: `${ch}:${resUpsert.listing.internal_sku}`,
+        after: {
+          external_listing_id: resUpsert.listing.external_listing_id,
+          channel_price_paise: resUpsert.listing.channel_price_paise,
+        },
+      });
+      json(201, { listing: resUpsert.listing }, "private, no-store");
+      return true;
+    }
+  }
+
+  if (method === "POST" && path === "/v1/admin/marketplaces/stock/sync" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.manage", "catalogue.write"]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const rawCh = typeof body.channel === "string" ? body.channel.trim() : "";
+    let channelFilter: import("@dff/contracts").MarketplaceChannelCode | undefined;
+    if (rawCh) {
+      if (!isValidMarketplaceChannel(rawCh)) {
+        err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${rawCh}'.`, false);
+        return true;
+      }
+      channelFilter = rawCh;
+    }
+    const syncResult = await deps.marketplaceHub.syncStockAcrossChannels({
+      channel: channelFilter,
+      internal_sku: typeof body.internal_sku === "string" && body.internal_sku.trim() ? body.internal_sku.trim() : undefined,
+      trigger_reason:
+        typeof body.trigger_reason === "string" && body.trigger_reason.trim()
+          ? body.trigger_reason.trim()
+          : `manual_admin_sync:${principal.id}`,
+    });
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "marketplace.stock.sync",
+      resource_type: "marketplace_stock",
+      resource_id: rawCh || "all_channels",
+      after: { synced_count: syncResult.synced_count, failed_count: syncResult.failed_count },
+    });
+    json(200, syncResult, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/marketplaces/orders" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["marketplaces.manage", "orders.fulfill"]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const ch = String(body.channel ?? "").trim();
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+      return true;
+    }
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const items = rawItems
+      .map((item) => {
+        const obj = (item ?? {}) as Record<string, unknown>;
+        return {
+          internal_sku: String(obj.internal_sku ?? "").trim(),
+          quantity: Number(obj.quantity ?? 1),
+          unit_price_paise:
+            obj.unit_price_paise !== undefined ? Number(obj.unit_price_paise) : undefined,
+        };
+      })
+      .filter((i) => i.internal_sku.length > 0);
+    const chCfg = deps.marketplaceHub.getChannel(ch);
+    const orderType =
+      body.order_type === "b2b_po" || body.order_type === "b2c_order"
+        ? body.order_type
+        : chCfg?.operating_model === "qcom_b2b_po"
+          ? "b2b_po"
+          : "b2c_order";
+    const ingested = deps.marketplaceHub.ingestOrderOrPo({
+      channel: ch,
+      draft: {
+        external_order_id:
+          String(body.external_order_id ?? "").trim() ||
+          `${ch.toUpperCase().slice(0, 3)}-${Date.now().toString().slice(-6)}`,
+        order_type: orderType,
+        payment_mode:
+          body.payment_mode === "cod" || body.payment_mode === "b2b_credit_30d"
+            ? body.payment_mode
+            : orderType === "b2b_po"
+              ? "b2b_credit_30d"
+              : "prepaid",
+        buyer_name: String(body.buyer_name ?? "Marketplace Customer").trim(),
+        buyer_gstin: typeof body.buyer_gstin === "string" ? body.buyer_gstin : null,
+        buyer_state_code: String(body.buyer_state_code ?? "08").trim(),
+        dark_store_or_city: String(body.dark_store_or_city ?? "Jaipur, RJ").trim(),
+        shipping_address_line: String(
+          body.shipping_address_line ?? "Jaipur Hub Delivery Address",
+        ).trim(),
+        sla_hours: Number(body.sla_hours ?? 24),
+        appointment_slot:
+          typeof body.appointment_slot === "string" ? body.appointment_slot : null,
+        items,
+      },
+    });
+    if (!ingested.ok) {
+      err(422, ingested.code, ingested.message, false);
+      return true;
+    }
+    json(201, ingested, "private, no-store");
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/marketplaces/invoices/bulk" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["finance.reconcile", "marketplaces.manage"]);
+    if (!principal) return true;
+    const bulkRes = deps.marketplaceHub.bulkGenerateMissingInvoices();
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "marketplace.invoice.bulk_generate",
+      resource_type: "gst_invoice",
+      resource_id: "bulk",
+      after: { generated_count: bulkRes.generated_count },
+    });
+    json(200, bulkRes, "private, no-store");
+    return true;
+  }
+
+  const mpOrderActionMatch =
+    /^\/v1\/admin\/marketplaces\/orders\/([^/]+)\/(accept|pack|invoice|dispatch|complete|return)$/.exec(
+      path,
+    );
+  if (mpOrderActionMatch && method === "POST" && deps.marketplaceHub) {
+    const orderId = decodeURIComponent(mpOrderActionMatch[1]!);
+    const action = mpOrderActionMatch[2]!;
+    const reqPerms: Permission[] =
+      action === "invoice"
+        ? ["finance.reconcile", "marketplaces.manage"]
+        : action === "dispatch"
+          ? ["shipping.assign", "orders.fulfill", "marketplaces.manage"]
+          : action === "return"
+            ? ["orders.fulfill", "finance.reconcile", "marketplaces.manage"]
+            : ["orders.fulfill", "marketplaces.manage"];
+    const principal = requireAnyStaff(reqPerms);
+    if (!principal) return true;
+
+    const body = await readJsonBody(req);
+    if (action === "accept") {
+      const resAcc = await deps.marketplaceHub.acceptAndReserveOrder(orderId);
+      if (!resAcc.ok) {
+        err(resAcc.code === "ORDER_NOT_FOUND" ? 404 : 409, resAcc.code, resAcc.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.order.accept_reserve",
+        resource_type: "marketplace_order",
+        resource_id: resAcc.order.external_order_id,
+        after: { status: resAcc.order.status, stock_fanout_synced: resAcc.stock_fanout_synced },
+      });
+      json(200, resAcc, "private, no-store");
+      return true;
+    }
+
+    if (action === "pack") {
+      const resPack = deps.marketplaceHub.packOrderOrPo(orderId, {
+        batch_lot: String(body.batch_lot ?? "LOT-JPR-2026-F1"),
+        expiry_iso: String(body.expiry_iso ?? "2027-06-30T00:00:00.000Z"),
+        remaining_shelf_life_pct: Number(body.remaining_shelf_life_pct ?? 88),
+        courier_name: typeof body.courier_name === "string" ? body.courier_name : undefined,
+        appointment_slot:
+          typeof body.appointment_slot === "string" ? body.appointment_slot : undefined,
+        actor_id: principal.id,
+      });
+      if (!resPack.ok) {
+        err(resPack.code === "ORDER_NOT_FOUND" ? 404 : 422, resPack.code, resPack.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.order.pack",
+        resource_type: "marketplace_order",
+        resource_id: resPack.order.external_order_id,
+        after: {
+          status: resPack.order.status,
+          awb_number: resPack.order.awb_number,
+          asn_number: resPack.order.asn_number,
+          challan_number: resPack.order.challan_number,
+        },
+      });
+      json(200, resPack, "private, no-store");
+      return true;
+    }
+
+    if (action === "invoice") {
+      const resInv = deps.marketplaceHub.generateGstInvoiceForOrder(orderId);
+      if (!resInv.ok) {
+        err(resInv.code === "ORDER_NOT_FOUND" ? 404 : 422, resInv.code, resInv.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.order.gst_invoice",
+        resource_type: "gst_invoice",
+        resource_id: resInv.invoice.invoice_number,
+        after: {
+          order: resInv.order.external_order_id,
+          grand_total_paise: resInv.invoice.snapshot.grand_total_paise,
+        },
+      });
+      json(200, resInv, "private, no-store");
+      return true;
+    }
+
+    if (action === "dispatch") {
+      const resDisp = deps.marketplaceHub.dispatchOrderOrPo(orderId);
+      if (!resDisp.ok) {
+        err(resDisp.code === "ORDER_NOT_FOUND" ? 404 : 422, resDisp.code, resDisp.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.order.dispatch",
+        resource_type: "marketplace_order",
+        resource_id: resDisp.order.external_order_id,
+        after: { status: resDisp.order.status },
+      });
+      json(200, resDisp, "private, no-store");
+      return true;
+    }
+
+    if (action === "complete") {
+      const resComp = deps.marketplaceHub.completeDeliveryOrGrn(orderId, {
+        grn_received_qty:
+          body.grn_received_qty !== undefined ? Number(body.grn_received_qty) : undefined,
+        actor_id: principal.id,
+      });
+      if (!resComp.ok) {
+        err(resComp.code === "ORDER_NOT_FOUND" ? 404 : 422, resComp.code, resComp.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.order.complete_grn",
+        resource_type: "marketplace_order",
+        resource_id: resComp.order.external_order_id,
+        after: {
+          status: resComp.order.status,
+          grn_received_qty: resComp.order.grn_received_qty,
+          shortage_qty: resComp.shortage_qty,
+          credit_note_number: resComp.credit_note_number,
+        },
+      });
+      json(200, resComp, "private, no-store");
+      return true;
+    }
+
+    if (action === "return") {
+      const existingOrder = deps.marketplaceHub.getOrder(orderId);
+      const fallbackSku = existingOrder?.items[0]?.internal_sku ?? "DFF-MAMRA-500G";
+      const resRet = deps.marketplaceHub.logMarketplaceReturn({
+        marketplace_order_id: orderId,
+        internal_sku: String(body.internal_sku ?? fallbackSku),
+        quantity: Number(body.quantity ?? 1),
+        return_type:
+          body.return_type === "rto" ||
+          body.return_type === "qcom_short_grn" ||
+          body.return_type === "qcom_damaged"
+            ? body.return_type
+            : "customer_return",
+        claim_ref: typeof body.claim_ref === "string" ? body.claim_ref : undefined,
+        issue_credit_note: Boolean(body.issue_credit_note),
+        actor_id: principal.id,
+        notes: typeof body.notes === "string" ? body.notes : undefined,
+      });
+      if (!resRet.ok) {
+        err(404, resRet.code, resRet.message, false);
+        return true;
+      }
+      deps.audit?.record({
+        actor_id: principal.id,
+        actor_realm: "staff",
+        action: "marketplace.return.quarantine",
+        resource_type: "marketplace_return",
+        resource_id: resRet.return_record.id,
+        after: {
+          quarantine_id: resRet.return_record.warehouse_quarantine_id,
+          auto_restocked: false,
+          credit_note: resRet.return_record.credit_note_number,
+        },
+      });
+      json(201, resRet, "private, no-store");
+      return true;
+    }
+  }
+
+  const mpPrintMatch =
+    /^\/v1\/admin\/marketplaces\/orders\/([^/]+)\/(invoice-html|label-html)$/.exec(path);
+  if (mpPrintMatch && method === "GET" && deps.marketplaceHub) {
+    const orderId = decodeURIComponent(mpPrintMatch[1]!);
+    const kind = mpPrintMatch[2]!;
+    const html =
+      kind === "invoice-html"
+        ? deps.marketplaceHub.renderGstInvoiceHtml(orderId)
+        : deps.marketplaceHub.renderShippingLabelHtml(orderId);
+    if (!html) {
+      err(404, "ORDER_NOT_FOUND", "Marketplace order not found for document rendering.", false);
+      return true;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(html);
+    return true;
+  }
+
+  if (method === "POST" && path === "/v1/admin/marketplaces/settlements" && deps.marketplaceHub) {
+    const principal = requireAnyStaff(["finance.reconcile", "marketplaces.manage"]);
+    if (!principal) return true;
+    const body = await readJsonBody(req);
+    const ch = String(body.channel ?? "").trim();
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace channel '${ch}'.`, false);
+      return true;
+    }
+    const resSettle = deps.marketplaceHub.recordSettlement({
+      channel: ch,
+      settlement_batch_id:
+        String(body.settlement_batch_id ?? "").trim() || `STL-${ch.toUpperCase().slice(0, 3)}-${Date.now().toString().slice(-5)}`,
+      external_order_id: String(body.external_order_id ?? "").trim(),
+      settled_net_paise: Number(body.settled_net_paise ?? 0),
+      return_deduction_paise: Number(body.return_deduction_paise ?? 0),
+      bank_utr: String(body.bank_utr ?? "").trim() || `UTR${Date.now().toString().slice(-8)}`,
+    });
+    if (!resSettle.ok) {
+      err(422, resSettle.code, resSettle.message, false);
+      return true;
+    }
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "marketplace.settlement.reconcile",
+      resource_type: "marketplace_settlement",
+      resource_id: resSettle.settlement.settlement_batch_id,
+      after: {
+        status: resSettle.settlement.status,
+        variance_paise: resSettle.settlement.variance_paise,
+      },
+    });
+    json(201, resSettle, "private, no-store");
+    return true;
+  }
+
+  const mpWebhookMatch = /^\/v1\/webhooks\/marketplaces\/([^/]+)$/.exec(path);
+  if (mpWebhookMatch && method === "POST" && deps.marketplaceHub) {
+    const ch = decodeURIComponent(mpWebhookMatch[1]!);
+    if (!isValidMarketplaceChannel(ch)) {
+      err(400, "INVALID_CHANNEL", `Unsupported marketplace webhook channel '${ch}'.`, false);
+      return true;
+    }
+    const providedToken = String(req.headers["x-api-key"] ?? "");
+    if (!deps.marketplaceHub.verifyChannelWebhook(ch, providedToken)) {
+      err(401, "INVALID_WEBHOOK_TOKEN", "Marketplace webhook x-api-key verification failed.", false);
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const chCfg = deps.marketplaceHub.getChannel(ch);
+    const orderType =
+      body.order_type === "b2b_po" || body.order_type === "b2c_order"
+        ? body.order_type
+        : chCfg?.operating_model === "qcom_b2b_po"
+          ? "b2b_po"
+          : "b2c_order";
+    const ingested = deps.marketplaceHub.ingestOrderOrPo({
+      channel: ch,
+      draft: {
+        external_order_id: String(body.external_order_id ?? `WH-${Date.now()}`),
+        order_type: orderType,
+        payment_mode:
+          body.payment_mode === "cod" || body.payment_mode === "b2b_credit_30d"
+            ? body.payment_mode
+            : orderType === "b2b_po"
+              ? "b2b_credit_30d"
+              : "prepaid",
+        buyer_name: String(body.buyer_name ?? "Webhook Buyer"),
+        buyer_gstin: typeof body.buyer_gstin === "string" ? body.buyer_gstin : null,
+        buyer_state_code: String(body.buyer_state_code ?? "08"),
+        dark_store_or_city: String(body.dark_store_or_city ?? "Jaipur Hub"),
+        shipping_address_line: String(body.shipping_address_line ?? "Jaipur, RJ"),
+        sla_hours: Number(body.sla_hours ?? 24),
+        appointment_slot:
+          typeof body.appointment_slot === "string" ? body.appointment_slot : null,
+        items: rawItems.map((it) => {
+          const obj = (it ?? {}) as Record<string, unknown>;
+          return {
+            internal_sku: String(obj.internal_sku ?? "DFF-MAMRA-500G"),
+            quantity: Number(obj.quantity ?? 1),
+            unit_price_paise:
+              obj.unit_price_paise !== undefined ? Number(obj.unit_price_paise) : undefined,
+          };
+        }),
+      },
+    });
+    if (!ingested.ok) {
+      err(422, ingested.code, ingested.message, false);
+      return true;
+    }
+    json(200, { received: true, ...ingested }, "private, no-store");
     return true;
   }
 

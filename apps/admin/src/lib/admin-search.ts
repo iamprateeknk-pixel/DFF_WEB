@@ -2,12 +2,13 @@ export interface AdminCommandItem {
   id: string;
   label: string;
   category: "Workspace" | "SKU" | "Action";
-  workspace: "dashboard" | "catalogue" | "shipping" | "customers" | "finance" | "marketing" | "studio" | "settings";
+  workspace: "dashboard" | "marketplaces" | "catalogue" | "shipping" | "customers" | "finance" | "marketing" | "studio" | "settings";
   keywords: string[];
 }
 
 export const ADMIN_COMMAND_ITEMS: AdminCommandItem[] = [
   { id: "cmd_dash", label: "Dashboard & Exception Inbox", category: "Workspace", workspace: "dashboard", keywords: ["kpi", "exceptions", "overview"] },
+  { id: "cmd_mp", label: "Omnichannel Marketplaces & Quick-Commerce Hub", category: "Workspace", workspace: "marketplaces", keywords: ["amazon", "flipkart", "meesho", "blinkit", "instamart", "swiggy", "zepto", "jiomart", "qcom", "po", "marketplace", "stock sync", "tcs", "settlement"] },
   { id: "cmd_ship", label: "Fulfillment, Warehouse QC & Courier Policy", category: "Workspace", workspace: "shipping", keywords: ["courier", "shiprocket", "awb", "pick", "pack", "qc", "t05", "t08"] },
   { id: "cmd_coupon", label: "No-Code Coupon & Campaign Studio", category: "Workspace", workspace: "marketing", keywords: ["coupon", "promo", "welcome10", "festive150", "banner"] },
   { id: "cmd_cat", label: "Catalogue, Inventory & CSV Bulk Import", category: "Workspace", workspace: "catalogue", keywords: ["sku", "product", "csv", "import", "stock", "badam", "kaju"] },

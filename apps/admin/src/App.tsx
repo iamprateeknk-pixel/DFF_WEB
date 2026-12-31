@@ -9,6 +9,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Store,
   Tag,
   Truck,
   Users,
@@ -19,6 +20,7 @@ import { dffColors, dffTypography } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { CourierPolicyWorkspace } from "./components/CourierPolicyWorkspace";
 import { CouponStudioWorkspace } from "./components/CouponStudioWorkspace";
+import { MarketplaceHubWorkspace } from "./components/MarketplaceHubWorkspace";
 import { WarehouseScanWorkspace } from "./components/WarehouseScanWorkspace";
 import {
   CatalogueWorkspace,
@@ -36,6 +38,7 @@ import {
 
 type WorkspaceId =
   | "dashboard"
+  | "marketplaces"
   | "catalogue"
   | "shipping"
   | "customers"
@@ -46,6 +49,7 @@ type WorkspaceId =
 
 const NAV_ITEMS: Array<{ id: WorkspaceId; label: string; icon: typeof BarChart3 }> = [
   { id: "dashboard", label: "Dashboard & Exceptions", icon: BarChart3 },
+  { id: "marketplaces", label: "Marketplaces & Q-Com", icon: Store },
   { id: "shipping", label: "Fulfillment, QC & Couriers", icon: Truck },
   { id: "marketing", label: "Coupon & Campaign Studio", icon: Tag },
   { id: "catalogue", label: "Catalogue & Inventory", icon: Boxes },
@@ -605,6 +609,7 @@ export function AdminApp() {
             </div>
           )}
 
+          {active === "marketplaces" && <MarketplaceHubWorkspace session={session} />}
           {active === "shipping" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
               <WarehouseScanWorkspace session={session} />

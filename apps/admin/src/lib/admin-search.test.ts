@@ -8,6 +8,9 @@ describe("Admin Global Search (Ctrl+K) & UI RBAC/MFA Matrix", () => {
     expect(filterAdminCommands("shiprocket").some((i) => i.workspace === "shipping")).toBe(true);
     expect(filterAdminCommands("credit note").some((i) => i.workspace === "finance")).toBe(true);
     expect(filterAdminCommands("badam").some((i) => i.id === "sku_mamra")).toBe(true);
+    expect(filterAdminCommands("blinkit").some((i) => i.workspace === "marketplaces")).toBe(true);
+    expect(filterAdminCommands("amazon").some((i) => i.workspace === "marketplaces")).toBe(true);
+    expect(filterAdminCommands("zepto").some((i) => i.workspace === "marketplaces")).toBe(true);
   });
 
   it("enforces MFA for privileged roles and isolates technical_maintainer from business data (Sec 12)", () => {

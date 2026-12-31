@@ -108,3 +108,29 @@ export interface DomainEventEnvelope<TPayload = unknown> {
   correlation_id: string;
   payload: TPayload;
 }
+
+/** Supported Indian E-Commerce & Quick-Commerce Marketplace Channels. */
+export type MarketplaceChannelCode =
+  | "amazon_in"
+  | "flipkart"
+  | "meesho"
+  | "blinkit"
+  | "swiggy_instamart"
+  | "zepto"
+  | "jiomart";
+
+export type MarketplaceOperatingModel = "b2c_marketplace" | "qcom_b2b_po";
+
+export type MarketplaceOrderType = "b2c_order" | "b2b_po";
+
+export type MarketplaceOrderStatus =
+  | "new"
+  | "acknowledged"
+  | "stock_reserved"
+  | "packed"
+  | "invoiced"
+  | "dispatched"
+  | "delivered_grn"
+  | "rto_returned"
+  | "cancelled";
+

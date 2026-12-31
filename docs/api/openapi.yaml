@@ -833,3 +833,126 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Printable packing slip HTML }
+  /v1/admin/marketplaces/overview:
+    get:
+      summary: Unified Omnichannel Marketplace & Quick-Commerce overview (Amazon, Flipkart, Meesho, Blinkit, Swiggy Instamart, Zepto, JioMart)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Channels, SKU listings, orders/POs, settlements, returns & profitability }
+  /v1/admin/marketplaces/channels/{channel}:
+    patch:
+      summary: Configure marketplace channel API credentials (masked), stock allocation %, safety buffer, shelf-life % & fee rules
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Updated channel configuration }
+  /v1/admin/marketplaces/channels/{channel}/test:
+    post:
+      summary: Test live/sandbox connectivity to a marketplace or quick-commerce channel
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Connectivity test status }
+  /v1/admin/marketplaces/channels/{channel}/pull-orders:
+    post:
+      summary: Pull latest B2C marketplace orders or Quick-Commerce B2B Purchase Orders from a connected channel
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Newly ingested orders/POs }
+  /v1/admin/marketplaces/listings:
+    get:
+      summary: List Master SKU to Marketplace Listing (ASIN/FSN/EAN/Item Code) mappings with live HQ ATP
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Mapped SKU listings }
+    post:
+      summary: Create or update a Master SKU to Marketplace Listing mapping with price/MRP guard
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Upserted SKU listing mapping }
+  /v1/admin/marketplaces/stock/sync:
+    post:
+      summary: Push anti-oversell safe ATP stock quantities across all or selected connected channels
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Stock sync execution logs & counts }
+  /v1/admin/marketplaces/orders:
+    post:
+      summary: Manually ingest a B2C Marketplace Order or Quick-Commerce B2B PO
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Ingested marketplace order or PO }
+  /v1/admin/marketplaces/invoices/bulk:
+    post:
+      summary: Bulk generate GST Tax Invoices for all uninvoiced marketplace orders & Q-Com POs
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Generated GST invoices list }
+  /v1/admin/marketplaces/orders/{id}/{action}:
+    post:
+      summary: Advance marketplace order/PO lifecycle (accept, pack with FEFO/shelf-life check, invoice, dispatch, complete GRN, return quarantine)
+      security: [{ staffSession: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [accept, pack, invoice, dispatch, complete, return]
+      responses:
+        "200": { description: Updated marketplace order or return quarantine record }
+  /v1/admin/marketplaces/orders/{id}/invoice-html:
+    get:
+      summary: Render printable B2C/B2B GST Tax Invoice HTML with HSN, CGST/SGST/IGST & Buyer GSTIN
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Printable GST Tax Invoice HTML }
+  /v1/admin/marketplaces/orders/{id}/label-html:
+    get:
+      summary: Render printable 4x6 Marketplace Shipping Label or Q-Com ASN Box Sticker HTML
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Printable 4x6 label or ASN sticker HTML }
+  /v1/admin/marketplaces/settlements:
+    post:
+      summary: Record & reconcile marketplace bank UTR payout against expected net realization
+      security: [{ staffSession: [] }]
+      responses:
+        "201": { description: Reconciled settlement with variance detection }
+  /v1/webhooks/marketplaces/{channel}:
+    post:
+      summary: Authenticated webhook receiver for real-time Marketplace orders & Quick-Commerce POs
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [amazon_in, flipkart, meesho, blinkit, swiggy_instamart, zepto, jiomart]
+      responses:
+        "200": { description: Webhook order/PO ingested idempotently }

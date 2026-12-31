@@ -32,6 +32,8 @@ export type Permission =
   | "finance.refund_approve"
   | "support.read_masked"
   | "support.ticket_write"
+  | "marketplaces.read"
+  | "marketplaces.manage"
   | "settings.technical";
 
 export interface StaffPrincipal {
@@ -60,6 +62,8 @@ const ROLE_PERMISSIONS: Record<StaffRole, ReadonlyArray<Permission>> = {
     "finance.refund_approve",
     "support.read_masked",
     "support.ticket_write",
+    "marketplaces.read",
+    "marketplaces.manage",
   ],
   manager: [
     "catalogue.read",
@@ -73,14 +77,16 @@ const ROLE_PERMISSIONS: Record<StaffRole, ReadonlyArray<Permission>> = {
     "shipping.assign",
     "support.read_masked",
     "support.ticket_write",
+    "marketplaces.read",
+    "marketplaces.manage",
   ],
-  catalogue_staff: ["catalogue.read", "catalogue.write"],
-  marketing_staff: ["catalogue.read", "cms.draft", "promotions.draft"],
-  accountant: ["orders.read", "finance.reconcile", "finance.refund_request"],
-  warehouse_staff: ["orders.read", "orders.fulfill"],
-  dispatch_staff: ["orders.read", "shipping.assign"],
-  store_manager: ["catalogue.read", "orders.read", "orders.fulfill"],
-  support_staff: ["orders.read", "support.read_masked", "support.ticket_write"],
+  catalogue_staff: ["catalogue.read", "catalogue.write", "marketplaces.read", "marketplaces.manage"],
+  marketing_staff: ["catalogue.read", "cms.draft", "promotions.draft", "marketplaces.read"],
+  accountant: ["orders.read", "finance.reconcile", "finance.refund_request", "marketplaces.read"],
+  warehouse_staff: ["orders.read", "orders.fulfill", "marketplaces.read"],
+  dispatch_staff: ["orders.read", "shipping.assign", "marketplaces.read"],
+  store_manager: ["catalogue.read", "orders.read", "orders.fulfill", "marketplaces.read"],
+  support_staff: ["orders.read", "support.read_masked", "support.ticket_write", "marketplaces.read"],
   technical_maintainer: ["settings.technical"],
 };
 

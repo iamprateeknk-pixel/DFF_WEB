@@ -18,6 +18,7 @@ import { DurableOutboxWorker } from "./modules/integration-hub/outbox-worker.js"
 import { AuditTrailService } from "./modules/audit/audit-service.js";
 import { ConfigurableProviderAdapter, IntegrationHubRegistry } from "./integrations/adapters.js";
 import { MultiCourierOrchestrator } from "./integrations/couriers/index.js";
+import { MarketplaceHubService } from "./modules/marketplace/index.js";
 import { createStaffPrincipalResolver } from "./security/staff-auth.js";
 import { createCommerceFacadeServer } from "./http/facade-server.js";
 import { runMigrationsUp } from "./db/migration-runner.js";
@@ -673,6 +674,218 @@ growthAnalytics.registerAbandonedCart({
 
 const outbox = new DurableOutboxWorker();
 const audit = new AuditTrailService();
+const marketplaceHub = new MarketplaceHubService({
+  catalogue,
+  inventory,
+  finance,
+  warehouse,
+  outbox,
+});
+
+// Seed Master SKU <-> Marketplace Listing mappings (ASIN, FSN, Meesho ID, Blinkit/Instamart/Zepto EAN)
+const seedMarketplaceListings: Array<{
+  channel:
+    | "amazon_in"
+    | "flipkart"
+    | "meesho"
+    | "blinkit"
+    | "swiggy_instamart"
+    | "zepto"
+    | "jiomart";
+  internal_sku: string;
+  external_listing_id: string;
+  channel_price_paise?: number;
+}> = [
+  { channel: "amazon_in", internal_sku: "DFF-MAMRA-250G", external_listing_id: "B0DFFMAM250", channel_price_paise: 87900 },
+  { channel: "amazon_in", internal_sku: "DFF-MAMRA-500G", external_listing_id: "B0DFFMAM500", channel_price_paise: 169900 },
+  { channel: "amazon_in", internal_sku: "DFF-W180-500G", external_listing_id: "B0DFFKAJ500", channel_price_paise: 79900 },
+  { channel: "flipkart", internal_sku: "DFF-MAMRA-500G", external_listing_id: "NUTFK8842MAM5", channel_price_paise: 168900 },
+  { channel: "flipkart", internal_sku: "DFF-W180-250G", external_listing_id: "NUTFK8842KAJ2", channel_price_paise: 41900 },
+  { channel: "flipkart", internal_sku: "DFF-W180-500G", external_listing_id: "NUTFK8842KAJ5", channel_price_paise: 78900 },
+  { channel: "meesho", internal_sku: "DFF-WAL-250G", external_listing_id: "MSH-CAT-44109", channel_price_paise: 47900 },
+  { channel: "meesho", internal_sku: "DFF-W180-250G", external_listing_id: "MSH-CAT-44110", channel_price_paise: 40900 },
+  { channel: "blinkit", internal_sku: "DFF-MAMRA-250G", external_listing_id: "BLK-ITM-55012", channel_price_paise: 84900 },
+  { channel: "blinkit", internal_sku: "DFF-W180-250G", external_listing_id: "BLK-ITM-55018", channel_price_paise: 39900 },
+  { channel: "swiggy_instamart", internal_sku: "DFF-MAMRA-250G", external_listing_id: "INSTA-91024", channel_price_paise: 84900 },
+  { channel: "swiggy_instamart", internal_sku: "DFF-WAL-250G", external_listing_id: "INSTA-91031", channel_price_paise: 46500 },
+  { channel: "zepto", internal_sku: "DFF-W180-250G", external_listing_id: "ZEP-SKU-77401", channel_price_paise: 39900 },
+  { channel: "zepto", internal_sku: "DFF-MDJ-500G", external_listing_id: "ZEP-SKU-77408", channel_price_paise: 72500 },
+  { channel: "jiomart", internal_sku: "DFF-MDJ-500G", external_listing_id: "JIO-49382011", channel_price_paise: 74900 },
+];
+for (const m of seedMarketplaceListings) {
+  marketplaceHub.upsertListing(m);
+}
+void marketplaceHub.syncStockAcrossChannels({ trigger_reason: "initial_boot_sync" });
+
+// Seed realistic live B2C Marketplace Orders & Quick-Commerce B2B Purchase Orders
+const seedAmz = marketplaceHub.ingestOrderOrPo({
+  channel: "amazon_in",
+  draft: {
+    external_order_id: "408-7392814-1204512",
+    order_type: "b2c_order",
+    payment_mode: "prepaid",
+    buyer_name: "Priya Deshmukh",
+    buyer_gstin: null,
+    buyer_state_code: "27",
+    dark_store_or_city: "Pune, MH 411004",
+    shipping_address_line: "Flat 502, Kothrud Greens, Pune, Maharashtra 411038",
+    sla_hours: 20,
+    items: [{ internal_sku: "DFF-MAMRA-250G", quantity: 2 }],
+  },
+});
+if (seedAmz.ok) {
+  void marketplaceHub.acceptAndReserveOrder(seedAmz.order.id).then(() => {
+    marketplaceHub.packOrderOrPo(seedAmz.order.id, {
+      batch_lot: "LOT-MAM-2026-Q4",
+      expiry_iso: "2027-07-15T00:00:00.000Z",
+      remaining_shelf_life_pct: 91,
+      actor_id: "staff_warehouse_seed",
+    });
+    marketplaceHub.generateGstInvoiceForOrder(seedAmz.order.id);
+    marketplaceHub.dispatchOrderOrPo(seedAmz.order.id);
+    marketplaceHub.completeDeliveryOrGrn(seedAmz.order.id, { actor_id: "staff_warehouse_seed" });
+    const latestAmz = marketplaceHub.getOrder(seedAmz.order.id)!;
+    marketplaceHub.recordSettlement({
+      channel: "amazon_in",
+      settlement_batch_id: "AMZ-NEFT-2026-W52",
+      external_order_id: latestAmz.external_order_id,
+      settled_net_paise: latestAmz.expected_net_payout_paise,
+      bank_utr: "HDFCN26364908112",
+    });
+  });
+}
+
+const seedFlipkart = marketplaceHub.ingestOrderOrPo({
+  channel: "flipkart",
+  draft: {
+    external_order_id: "OD331948271625",
+    order_type: "b2c_order",
+    payment_mode: "prepaid",
+    buyer_name: "Ankit Sharma",
+    buyer_gstin: null,
+    buyer_state_code: "08",
+    dark_store_or_city: "Jaipur, RJ 302018",
+    shipping_address_line: "B-21, Malviya Nagar, Jaipur, Rajasthan 302017",
+    sla_hours: 18,
+    items: [{ internal_sku: "DFF-W180-250G", quantity: 2 }],
+  },
+});
+if (seedFlipkart.ok) {
+  void marketplaceHub.acceptAndReserveOrder(seedFlipkart.order.id).then(() => {
+    marketplaceHub.packOrderOrPo(seedFlipkart.order.id, {
+      batch_lot: "LOT-KAJ-2026-Q4",
+      expiry_iso: "2027-07-20T00:00:00.000Z",
+      remaining_shelf_life_pct: 92,
+      actor_id: "staff_warehouse_seed",
+    });
+    marketplaceHub.generateGstInvoiceForOrder(seedFlipkart.order.id);
+    const latestFk = marketplaceHub.getOrder(seedFlipkart.order.id)!;
+    // Intentional ₹45 overcharge variance to showcase settlement exception detection
+    marketplaceHub.recordSettlement({
+      channel: "flipkart",
+      settlement_batch_id: "FK-PAY-2026-8812",
+      external_order_id: latestFk.external_order_id,
+      settled_net_paise: Math.max(0, latestFk.expected_net_payout_paise - 4500),
+      bank_utr: "ICICR26364771004",
+    });
+  });
+}
+
+const seedMeesho = marketplaceHub.ingestOrderOrPo({
+  channel: "meesho",
+  draft: {
+    external_order_id: "MSH-99284104",
+    order_type: "b2c_order",
+    payment_mode: "cod",
+    buyer_name: "Sunita Yadav",
+    buyer_gstin: null,
+    buyer_state_code: "09",
+    dark_store_or_city: "Agra, UP 282002",
+    shipping_address_line: "45 Kamla Nagar, Agra, Uttar Pradesh 282005",
+    sla_hours: 30,
+    items: [{ internal_sku: "DFF-WAL-250G", quantity: 1 }],
+  },
+});
+if (seedMeesho.ok) {
+  marketplaceHub.logMarketplaceReturn({
+    marketplace_order_id: seedMeesho.order.id,
+    internal_sku: "DFF-WAL-250G",
+    quantity: 1,
+    return_type: "rto",
+    claim_ref: "MSH-RTO-7721",
+    issue_credit_note: false,
+    actor_id: "staff_warehouse_seed",
+    notes: "Customer unreachable COD RTO — quarantined for seal & moisture check before any disposition.",
+  });
+}
+
+// Seed fresh Quick-Commerce B2B POs ready for Accept -> FEFO Pack (>=75%) -> B2B GST Invoice -> ASN/GRN!
+marketplaceHub.ingestOrderOrPo({
+  channel: "blinkit",
+  draft: {
+    external_order_id: "BLK-PO-2026-8841",
+    order_type: "b2b_po",
+    payment_mode: "b2b_credit_30d",
+    buyer_name: "Blink Commerce Private Limited (Jaipur Feeder Hub)",
+    buyer_gstin: "08AAICB7214N1Z4",
+    buyer_state_code: "08",
+    dark_store_or_city: "Blinkit Sitapura Mother Hub, Jaipur",
+    shipping_address_line: "Plot E-412, Sitapura Industrial Area, Jaipur, RJ 302022",
+    sla_hours: 36,
+    appointment_slot: "Tomorrow 10:00–12:00 IST (Dock B2)",
+    items: [
+      { internal_sku: "DFF-MAMRA-250G", quantity: 4 },
+      { internal_sku: "DFF-W180-250G", quantity: 6 },
+    ],
+  },
+});
+
+const seedZepto = marketplaceHub.ingestOrderOrPo({
+  channel: "zepto",
+  draft: {
+    external_order_id: "ZEP-PO-2026-4412",
+    order_type: "b2b_po",
+    payment_mode: "b2b_credit_30d",
+    buyer_name: "Kiranakart Technologies Pvt Ltd (Zepto NCR)",
+    buyer_gstin: "07AAICK4821D1Z2",
+    buyer_state_code: "07",
+    dark_store_or_city: "Zepto Okhla Phase III Mother Hub, Delhi",
+    shipping_address_line: "Warehouse 19, Okhla Phase III, New Delhi 110020",
+    sla_hours: 28,
+    appointment_slot: "Tomorrow 11:00–13:00 IST (Gate 3)",
+    items: [{ internal_sku: "DFF-MDJ-500G", quantity: 4 }],
+  },
+});
+if (seedZepto.ok) {
+  void marketplaceHub.acceptAndReserveOrder(seedZepto.order.id).then(() => {
+    marketplaceHub.packOrderOrPo(seedZepto.order.id, {
+      batch_lot: "LOT-MDJ-2026-Q4",
+      expiry_iso: "2027-07-30T00:00:00.000Z",
+      remaining_shelf_life_pct: 90,
+      actor_id: "staff_warehouse_seed",
+    });
+    marketplaceHub.generateGstInvoiceForOrder(seedZepto.order.id);
+    marketplaceHub.dispatchOrderOrPo(seedZepto.order.id);
+  });
+}
+
+marketplaceHub.ingestOrderOrPo({
+  channel: "swiggy_instamart",
+  draft: {
+    external_order_id: "INSTA-PO-2026-7731",
+    order_type: "b2b_po",
+    payment_mode: "b2b_credit_30d",
+    buyer_name: "Scootsy Logistics Pvt Ltd (Swiggy Instamart)",
+    buyer_gstin: "06AABCS9123K1Z8",
+    buyer_state_code: "06",
+    dark_store_or_city: "Instamart Gurugram Central FC",
+    shipping_address_line: "Khasra 44, Bilaspur Chowk Logistics Park, Gurugram, HR 122413",
+    sla_hours: 40,
+    appointment_slot: "Tomorrow 14:00–16:00 IST (Bay 05)",
+    items: [{ internal_sku: "DFF-WAL-250G", quantity: 4 }],
+  },
+});
+
 const pgPool = createPgPoolFromEnv();
 const pgRepository = pgPool ? new DffPostgresRepository(pgPool) : undefined;
 
@@ -725,6 +938,15 @@ integrationHub.register(
     credentialValue: process.env.BLUEDART_LICENCE_KEY,
   }),
 );
+for (const mpCh of marketplaceHub.listChannels()) {
+  integrationHub.register(
+    new ConfigurableProviderAdapter({
+      provider: mpCh.channel,
+      mode: mpCh.mode,
+      credentialValue: mpCh.configured ? mpCh.masked_credential : undefined,
+    }),
+  );
+}
 integrationHub.register(
   new ConfigurableProviderAdapter({
     provider: "msg91",
@@ -774,6 +996,7 @@ const server = createCommerceFacadeServer({
   audit,
   pgRepository,
   courierOrchestrator,
+  marketplaceHub,
   courierPolicies,
   shiprocketWebhookToken: process.env.SHIPROCKET_WEBHOOK_TOKEN ?? "local-dev-shiprocket-webhook",
   razorpaySandboxSecret: razorpaySecret,

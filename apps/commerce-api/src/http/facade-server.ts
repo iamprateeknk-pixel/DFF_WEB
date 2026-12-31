@@ -82,6 +82,7 @@ export interface FacadeDeps {
   audit?: import("../modules/audit/audit-service.js").AuditTrailService;
   pgRepository?: import("../db/pg-repository.js").DffPostgresRepository;
   courierOrchestrator?: import("../integrations/couriers/multi-courier-orchestrator.js").MultiCourierOrchestrator;
+  marketplaceHub?: import("../modules/marketplace/marketplace-hub-service.js").MarketplaceHubService;
   courierPolicies?: CourierPolicyRule[];
   shiprocketWebhookToken?: string;
   razorpaySandboxSecret?: string;

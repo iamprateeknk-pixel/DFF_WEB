@@ -10,6 +10,7 @@ export const DFF_BACKEND_MODULES = [
   "crm",
   "loyalty",
   "omnichannel",
+  "marketplace",
 ] as const;
 
 export type DffBackendModule = (typeof DFF_BACKEND_MODULES)[number];
@@ -35,3 +36,4 @@ export * from "./catalogue/csv-import.js";
 export * from "./audit/audit-service.js";
 export * from "./crm/account-growth-service.js";
 export * from "./omnichannel/growth-analytics-service.js";
+export * from "./marketplace/index.js";

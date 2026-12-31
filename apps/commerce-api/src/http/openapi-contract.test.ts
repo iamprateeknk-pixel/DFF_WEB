@@ -87,6 +87,19 @@ const REQUIRED_OPENAPI_PATHS = [
   "/v1/admin/parcels/{id}/label",
   "/v1/admin/parcels/{id}/packing-slip",
   "/v1/webhooks/couriers/{provider}",
+  "/v1/admin/marketplaces/overview",
+  "/v1/admin/marketplaces/channels/{channel}",
+  "/v1/admin/marketplaces/channels/{channel}/test",
+  "/v1/admin/marketplaces/channels/{channel}/pull-orders",
+  "/v1/admin/marketplaces/listings",
+  "/v1/admin/marketplaces/stock/sync",
+  "/v1/admin/marketplaces/orders",
+  "/v1/admin/marketplaces/invoices/bulk",
+  "/v1/admin/marketplaces/orders/{id}/{action}",
+  "/v1/admin/marketplaces/orders/{id}/invoice-html",
+  "/v1/admin/marketplaces/orders/{id}/label-html",
+  "/v1/admin/marketplaces/settlements",
+  "/v1/webhooks/marketplaces/{channel}",
 ] as const;
 
 describe("OpenAPI 3.1 Contract Completeness (V1.3 Section 17 & Annex 04)", () => {
