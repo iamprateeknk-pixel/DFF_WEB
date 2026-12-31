@@ -194,6 +194,7 @@ export default function CheckoutPage() {
   const [stateName, setStateName] = useState("");
   const [line1, setLine1] = useState("");
   const [landmark, setLandmark] = useState("");
+  const [buyerGstin, setBuyerGstin] = useState("");
   const [showGiftNote, setShowGiftNote] = useState(false);
   const [giftNote, setGiftNote] = useState("");
   const [marketingOptIn, setMarketingOptIn] = useState(false); // Never prechecked (V1.3 Sec 06)
@@ -520,6 +521,12 @@ export default function CheckoutPage() {
   const finalTotalPaise =
     totals.estimatedTotalPaise +
     (quote?.status === "serviceable" ? quote.shippingPaise + quote.codFeePaise : 0);
+  const pointsOffsetPaise = heldPoints ? Math.min(finalTotalPaise, heldPoints.value_paise) : 0;
+  const netPayablePaise = Math.max(0, finalTotalPaise - pointsOffsetPaise);
+  const normalizedGstin = buyerGstin.trim().toUpperCase();
+  const gstinValid =
+    normalizedGstin.length === 0 ||
+    /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(normalizedGstin);
 
   const persistConfirmedOrderAndClear = (summary: ConfirmedOrderSummary) => {
     try {
@@ -545,11 +552,15 @@ export default function CheckoutPage() {
 
   const handleCompleteCheckout = async () => {
     if (!canPay || !quote) return;
+    if (!gstinValid) {
+      setSubmitError("Buyer GSTIN must be a valid 15-character Indian GSTIN (or leave blank for personal orders).");
+      return;
+    }
     setSubmitting(true);
     setSubmitError(null);
 
     const ownerId = verifiedCustomerId ?? phone;
-    const idempotencyKey = `idem_${cart.version}_${quote.quoteId.slice(0, 12)}_${paymentMethod}`;
+    const idempotencyKey = `idem_${cart.version}_${quote.quoteId.slice(0, 12)}_${paymentMethod}_${heldPoints?.points ?? 0}`;
 
     try {
       if (quote.source === "live_api") {
@@ -572,6 +583,7 @@ export default function CheckoutPage() {
             delivery_city: city.trim() || "Jaipur",
             delivery_state: stateName.trim() || "Rajasthan",
             delivery_pincode: pinCode.trim(),
+            buyer_gstin: normalizedGstin || null,
             member_phone: verifiedCustomerId ? phone.trim() : null,
             points_used: heldPoints?.points ?? 0,
             points_hold_order_id: heldPoints?.order_id ?? null,
@@ -651,6 +663,7 @@ export default function CheckoutPage() {
                       delivery_city: city.trim() || "Jaipur",
                       delivery_state: stateName.trim() || "Rajasthan",
                       delivery_pincode: pinCode.trim(),
+                      buyer_gstin: normalizedGstin || null,
                       member_phone: verifiedCustomerId ? phone.trim() : null,
                       points_used: heldPoints?.points ?? 0,
                       points_hold_order_id: heldPoints?.order_id ?? null,
@@ -693,7 +706,10 @@ export default function CheckoutPage() {
             data.order?.order_id ??
             `DFF-COD-${data.attempt.attempt_id.slice(0, 6).toUpperCase()}`,
           paymentMethod,
-          paymentStatus: "COD Confirmed (Due on Delivery)",
+          paymentStatus:
+            paymentMethod === "cod"
+              ? "COD Confirmed (Due on Delivery)"
+              : "Paid in Full via Unified Reward Points",
           totalPaise: data.attempt.amount_paise,
           etaRange: quote.etaRange,
           trackingToken: data.order?.tracking_token ?? null,
@@ -706,7 +722,7 @@ export default function CheckoutPage() {
             paymentMethod === "cod"
               ? "COD Confirmed (Due on Delivery)"
               : "Prepaid Verified (Offline Fallback)",
-          totalPaise: finalTotalPaise,
+          totalPaise: netPayablePaise,
           etaRange: quote.etaRange,
           trackingToken: null,
         });
@@ -758,6 +774,7 @@ export default function CheckoutPage() {
           delivery_city: city.trim() || "Jaipur",
           delivery_state: stateName.trim() || "Rajasthan",
           delivery_pincode: pinCode.trim(),
+          buyer_gstin: normalizedGstin || null,
           member_phone: verifiedCustomerId ? phone.trim() : null,
           points_used: heldPoints?.points ?? 0,
           points_hold_order_id: heldPoints?.order_id ?? null,
@@ -1411,26 +1428,50 @@ export default function CheckoutPage() {
                         style={{ width: "100%", boxSizing: "border-box", minHeight: "44px", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${dffColors.border}` }}
                       />
                     </label>
-                    <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-                      <button
-                        type="button"
-                        onClick={() => setShowGiftNote((s) => !s)}
+                    <label style={{ display: "flex", flexDirection: "column", gap: "4px", fontSize: "0.8125rem", fontWeight: 600, minWidth: 0 }}>
+                      Company / B2B GSTIN (Optional — for Input Tax Credit)
+                      <input
+                        value={buyerGstin}
+                        maxLength={15}
+                        onChange={(e) => setBuyerGstin(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, ""))}
+                        placeholder="e.g. 08AAACC1234A1Z5"
                         style={{
+                          width: "100%",
+                          boxSizing: "border-box",
                           minHeight: "44px",
-                          padding: "8px 12px",
+                          padding: "8px 10px",
                           borderRadius: "6px",
-                          border: `1px dashed ${dffColors.brandNavy}`,
-                          backgroundColor: showGiftNote ? dffColors.champagne : dffColors.ivory,
-                          color: dffColors.brandNavy,
-                          fontSize: "0.8125rem",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          textAlign: "left",
+                          border: `1px solid ${gstinValid ? dffColors.border : "#DC2626"}`,
+                          textTransform: "uppercase",
                         }}
-                      >
-                        {showGiftNote ? "− Hide Gift / Delivery Note" : "+ Add Free Gift Card Note / Delivery Instruction"}
-                      </button>
-                    </div>
+                      />
+                      {!gstinValid && (
+                        <span style={{ fontSize: "0.7rem", color: "#DC2626", fontWeight: 500 }}>
+                          Enter a valid 15-character GSTIN or leave blank.
+                        </span>
+                      )}
+                    </label>
+                  </div>
+
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => setShowGiftNote((s) => !s)}
+                      style={{
+                        minHeight: "40px",
+                        padding: "8px 12px",
+                        borderRadius: "6px",
+                        border: `1px dashed ${dffColors.brandNavy}`,
+                        backgroundColor: showGiftNote ? dffColors.champagne : dffColors.ivory,
+                        color: dffColors.brandNavy,
+                        fontSize: "0.8125rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      {showGiftNote ? "− Hide Gift / Delivery Note" : "+ Add Free Gift Card Note / Delivery Instruction"}
+                    </button>
                   </div>
 
                   {showGiftNote && (
@@ -1890,6 +1931,27 @@ export default function CheckoutPage() {
                     <span>{formatPaiseToInr(quote.codFeePaise)}</span>
                   </div>
                 )}
+                {pointsOffsetPaise > 0 && heldPoints && (
+                  <>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontWeight: 600,
+                        borderTop: `1px solid ${dffColors.border}`,
+                        paddingTop: "8px",
+                        marginTop: "4px",
+                      }}
+                    >
+                      <span>Invoice Total (incl. GST)</span>
+                      <span>{formatPaiseToInr(finalTotalPaise)}</span>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", color: dffColors.sage, fontWeight: 600 }}>
+                      <span>Paid via Reward Points ({heldPoints.points} pts)</span>
+                      <span>–{formatPaiseToInr(pointsOffsetPaise)}</span>
+                    </div>
+                  </>
+                )}
                 <div
                   style={{
                     display: "flex",
@@ -1901,8 +1963,8 @@ export default function CheckoutPage() {
                     marginTop: "6px",
                   }}
                 >
-                  <span>Total Payable</span>
-                  <span>{formatPaiseToInr(finalTotalPaise)}</span>
+                  <span>{pointsOffsetPaise > 0 ? "Net Payable" : "Total Payable"}</span>
+                  <span>{formatPaiseToInr(netPayablePaise)}</span>
                 </div>
               </div>
 
@@ -1917,7 +1979,7 @@ export default function CheckoutPage() {
 
               <button
                 type="button"
-                disabled={!canPay}
+                disabled={!canPay || !gstinValid}
                 onClick={handleCompleteCheckout}
                 style={{
                   marginTop: "18px",
@@ -1925,11 +1987,11 @@ export default function CheckoutPage() {
                   minHeight: "48px",
                   borderRadius: "6px",
                   border: "none",
-                  backgroundColor: canPay ? dffColors.brandNavy : dffColors.border,
-                  color: canPay ? dffColors.white : dffColors.mutedText,
+                  backgroundColor: canPay && gstinValid ? dffColors.brandNavy : dffColors.border,
+                  color: canPay && gstinValid ? dffColors.white : dffColors.mutedText,
                   fontWeight: 700,
                   fontSize: "0.9375rem",
-                  cursor: canPay ? "pointer" : "not-allowed",
+                  cursor: canPay && gstinValid ? "pointer" : "not-allowed",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -1944,8 +2006,10 @@ export default function CheckoutPage() {
                     : quote.status !== "serviceable"
                       ? "Payment Blocked Until Address Verified"
                       : paymentMethod === "cod"
-                        ? `Confirm COD Order (${formatPaiseToInr(finalTotalPaise)})`
-                        : `Pay via Razorpay UPI / Card (${formatPaiseToInr(finalTotalPaise)})`}
+                        ? `Confirm COD Order (${formatPaiseToInr(netPayablePaise)})`
+                        : netPayablePaise === 0
+                          ? "Confirm Order (Paid via Reward Points)"
+                          : `Pay via Razorpay UPI / Card (${formatPaiseToInr(netPayablePaise)})`}
               </button>
 
               {/* 1-Line Freshness Promise & Physical Store Assurance below Pay Button */}

@@ -81,11 +81,25 @@ export type InvexaFetchLike = (
   },
 ) => Promise<InvexaFetchResponseLike>;
 
+export interface InvexaPersistenceSink {
+  upsertInvexaParcelBilling(record: InvexaParcelBillingRecord): Promise<void>;
+  upsertInvexaReturnBilling(record: InvexaReturnBillingRecord): Promise<void>;
+}
+
+export interface ActivePointsHoldRecord {
+  order_id: string;
+  phone: string;
+  points: number;
+  value_paise: number;
+  held_until: string;
+}
+
 export interface InvexaBillingConfig {
   billingEnabled: boolean;
   invexaUrl?: string; // e.g. https://invexaretail.com/v1/channels/hooks/{company_id}/website
   invexaKey?: string;
   outbox?: DurableOutboxWorker;
+  persistence?: InvexaPersistenceSink;
   mockServer?: InvexaOneMockServer;
   fetchImpl?: InvexaFetchLike;
 }
@@ -95,11 +109,13 @@ export class InvexaBillingService {
   private invexaUrl: string;
   private invexaKey: string;
   private readonly outbox?: DurableOutboxWorker;
+  private persistence?: InvexaPersistenceSink;
   private readonly fetchImpl: InvexaFetchLike;
   public readonly mockServer: InvexaOneMockServer;
 
   private readonly parcelRecords = new Map<string, InvexaParcelBillingRecord>();
   private readonly returnRecords = new Map<string, InvexaReturnBillingRecord>();
+  private readonly activePointHolds = new Map<string, ActivePointsHoldRecord>();
   private readonly legacyWebsiteOrders = new Set<string>();
   // Per-channel toggle per CA advisory (Page 3): only send channels where company issues the tax invoice
   private readonly channelBillingEnabled = new Map<InvexaChannel, boolean>([
@@ -119,8 +135,46 @@ export class InvexaBillingService {
     this.invexaUrl = (cfg.invexaUrl ?? "").trim().replace(/\/+$/, "");
     this.invexaKey = (cfg.invexaKey ?? "").trim();
     this.outbox = cfg.outbox;
+    this.persistence = cfg.persistence;
     this.fetchImpl = cfg.fetchImpl ?? fetch;
     this.mockServer = cfg.mockServer ?? new InvexaOneMockServer(this.invexaKey || "mock-invexa-test-key");
+  }
+
+  attachPersistence(sink: InvexaPersistenceSink): void {
+    this.persistence = sink;
+  }
+
+  /** Rehydrates saved Invexa parcel & return billing records from PostgreSQL on startup. */
+  hydrateFromPersistence(data: {
+    parcels: InvexaParcelBillingRecord[];
+    returns: InvexaReturnBillingRecord[];
+  }): void {
+    for (const p of data.parcels) {
+      this.parcelRecords.set(p.key, structuredClone(p));
+    }
+    for (const r of data.returns) {
+      this.returnRecords.set(r.return_id, structuredClone(r));
+    }
+  }
+
+  private persistParcel(rec: InvexaParcelBillingRecord): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertInvexaParcelBilling(structuredClone(rec)).catch(() => undefined);
+  }
+
+  private persistReturn(rec: InvexaReturnBillingRecord): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertInvexaReturnBilling(structuredClone(rec)).catch(() => undefined);
+  }
+
+  getActivePointsHold(orderId: string): ActivePointsHoldRecord | null {
+    const h = this.activePointHolds.get(orderId);
+    if (!h) return null;
+    if (h.held_until && Date.parse(h.held_until) < Date.now()) {
+      this.activePointHolds.delete(orderId);
+      return null;
+    }
+    return structuredClone(h);
   }
 
   isBillingEnabled(): boolean {
@@ -185,6 +239,9 @@ export class InvexaBillingService {
       counts: {
         billed_parcels: parcels.filter((p) => p.billing_status === "billed").length,
         needs_attention_parcels: parcels.filter((p) => p.billing_status === "needs_attention").length,
+        pending_retries: parcels.filter(
+          (p) => p.billing_status === "needs_attention" && !p.dead_lettered && Boolean(p.next_retry_at),
+        ).length,
         held_for_compliance: parcels.filter((p) => p.hold_for.length > 0).length,
         credited_returns: returns.filter((r) => r.status === "credited").length,
         dead_lettered: parcels.filter((p) => p.dead_lettered).length,
@@ -474,6 +531,8 @@ export class InvexaBillingService {
         },
       ];
       rec.updated_at = new Date(nowMs).toISOString();
+      this.activePointHolds.delete(req.order_id);
+      this.persistParcel(rec);
       return { ok: true, status: res.status, record: structuredClone(rec), response: ans };
     }
 
@@ -513,6 +572,7 @@ export class InvexaBillingService {
       }
     }
 
+    this.persistParcel(rec);
     return { ok: false, status: res.status, record: structuredClone(rec), error: errBody };
   }
 
@@ -529,6 +589,49 @@ export class InvexaBillingService {
     return this.billShipment(rec.last_payload, nowMs);
   }
 
+  /**
+   * Section 9 Automated Retry Sweep:
+   * Retries every parcel in `needs_attention` whose `next_retry_at <= nowMs` and is not dead-lettered.
+   */
+  async processDueRetries(nowMs: number = Date.now()): Promise<{
+    attempted: number;
+    billed: number;
+    still_failing: number;
+    dead_lettered: number;
+  }> {
+    let attempted = 0;
+    let billed = 0;
+    let stillFailing = 0;
+    let deadLettered = 0;
+
+    if (!this.billingEnabled) {
+      return { attempted, billed, still_failing: stillFailing, dead_lettered: deadLettered };
+    }
+
+    const due = [...this.parcelRecords.values()].filter(
+      (rec) =>
+        rec.billing_status === "needs_attention" &&
+        !rec.dead_lettered &&
+        Boolean(rec.next_retry_at) &&
+        Date.parse(rec.next_retry_at!) <= nowMs &&
+        Boolean(rec.last_payload),
+    );
+
+    for (const rec of due) {
+      attempted += 1;
+      const res = await this.billShipment(rec.last_payload!, nowMs);
+      if (res.ok) {
+        billed += 1;
+      } else if (res.record.dead_lettered) {
+        deadLettered += 1;
+      } else {
+        stillFailing += 1;
+      }
+    }
+
+    return { attempted, billed, still_failing: stillFailing, dead_lettered: deadLettered };
+  }
+
   // =========================================================================
   // 3. Call delivered — Mark parcel delivered (Mandatory for COD tracking!)
   // =========================================================================
@@ -543,6 +646,7 @@ export class InvexaBillingService {
       if (rec) {
         rec.delivered = true;
         rec.updated_at = new Date().toISOString();
+        this.persistParcel(rec);
       }
     }
     return res;
@@ -576,6 +680,7 @@ export class InvexaBillingService {
       if (ans.status === "delivered") rec.delivered = true;
       if (ans.status === "undelivered") rec.undelivered = true;
       rec.updated_at = new Date().toISOString();
+      this.persistParcel(rec);
     }
     return res;
   }
@@ -625,6 +730,7 @@ export class InvexaBillingService {
       rec.status = "needs_attention";
       rec.error_code = "legacy_website_order";
       rec.error_message = "Order was invoiced by website; issue credit note locally on website, not in Invexa One.";
+      this.persistReturn(rec);
       return {
         ok: false,
         status: 409,
@@ -668,7 +774,9 @@ export class InvexaBillingService {
           total_paise: ans.total_paise,
           document_url: ans.document_url,
         });
+        this.persistParcel(parcelRec);
       }
+      this.persistReturn(rec);
       return { ok: true, status: res.status, record: structuredClone(rec), response: ans };
     }
 
@@ -677,6 +785,7 @@ export class InvexaBillingService {
     rec.error_code = errBody.code ?? `http_${res.status}`;
     rec.error_message = errBody.message ?? "Invexa return call failed.";
     rec.updated_at = new Date().toISOString();
+    this.persistReturn(rec);
     return { ok: false, status: res.status, record: structuredClone(rec), error: errBody };
   }
 
@@ -707,6 +816,7 @@ export class InvexaBillingService {
           });
         }
         parcelRec.updated_at = new Date().toISOString();
+        this.persistParcel(parcelRec);
       }
     }
     return res;
@@ -729,23 +839,45 @@ export class InvexaBillingService {
     points: number;
     goods_total_paise: number;
   }) {
-    return this.callInvexa<InvexaPointsHoldResponse>("points/hold", {
+    const cleanPhone = params.phone.replace(/\D/g, "").slice(-10);
+    const res = await this.callInvexa<InvexaPointsHoldResponse>("points/hold", {
       order_id: params.order_id,
-      phone: params.phone.replace(/\D/g, "").slice(-10),
+      phone: cleanPhone,
       points: Math.floor(params.points),
       goods_total_paise: Math.round(params.goods_total_paise),
     });
+    if (res.ok && "value_paise" in res.answer) {
+      this.activePointHolds.set(params.order_id, {
+        order_id: params.order_id,
+        phone: cleanPhone,
+        points: res.answer.points,
+        value_paise: res.answer.value_paise,
+        held_until: res.answer.held_until,
+      });
+    }
+    return res;
   }
 
   async confirmPoints(orderId: string) {
-    return this.callInvexa<InvexaPointsConfirmResponse>("points/confirm", {
+    const res = await this.callInvexa<InvexaPointsConfirmResponse>("points/confirm", {
       order_id: orderId,
     });
+    if (res.ok && "held_until" in res.answer) {
+      const existing = this.activePointHolds.get(orderId);
+      if (existing) {
+        existing.held_until = res.answer.held_until;
+      }
+    }
+    return res;
   }
 
   async releasePoints(orderId: string) {
-    return this.callInvexa<InvexaPointsReleaseResponse>("points/release", {
+    const res = await this.callInvexa<InvexaPointsReleaseResponse>("points/release", {
       order_id: orderId,
     });
+    if (res.ok) {
+      this.activePointHolds.delete(orderId);
+    }
+    return res;
   }
 }

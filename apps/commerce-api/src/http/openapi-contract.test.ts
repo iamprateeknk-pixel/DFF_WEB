@@ -107,6 +107,7 @@ const REQUIRED_OPENAPI_PATHS = [
   "/v1/admin/invexa/status",
   "/v1/admin/invexa/config",
   "/v1/admin/invexa/check",
+  "/v1/admin/invexa/retries/run",
   "/v1/admin/invexa/parcels/{id}/{action}",
   "/v1/admin/marketplaces/orders/{id}/bill-invexa",
 ] as const;

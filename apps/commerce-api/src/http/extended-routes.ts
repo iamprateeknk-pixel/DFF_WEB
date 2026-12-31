@@ -2595,6 +2595,22 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
     return true;
   }
 
+  if (method === "POST" && path === "/v1/admin/invexa/retries/run" && deps.invexaBilling) {
+    const principal = requireAnyStaff(["finance.reconcile", "orders.fulfill", "shipping.assign"]);
+    if (!principal) return true;
+    const summary = await deps.invexaBilling.processDueRetries(Date.now());
+    deps.audit?.record({
+      actor_id: principal.id,
+      actor_realm: "staff",
+      action: "invexa.retries.processed",
+      resource_type: "invexa_billing",
+      resource_id: "retry_sweep",
+      after: summary,
+    });
+    json(200, { ok: true, ...summary, status: deps.invexaBilling.getStatusSummary() }, "private, no-store");
+    return true;
+  }
+
   const invexaParcelActionMatch =
     /^\/v1\/admin\/invexa\/parcels\/([^/]+)\/(ship|delivered|undelivered|bills)$/.exec(path);
   if (invexaParcelActionMatch && method === "POST" && deps.invexaBilling) {
@@ -2632,7 +2648,8 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       const qty = Math.max(1, Number(body.qty ?? fulfillment?.expected_qty ?? 1));
       const sku = String(body.sku ?? fulfillment?.expected_sku ?? "DFF-MAMRA-500G");
       const unitPrice = Number(
-        body.unit_price_paise ?? Math.round((linkedOrder?.amount_paise ?? 162500) / qty),
+        body.unit_price_paise ??
+          Math.round((linkedOrder?.invoice_total_paise ?? linkedOrder?.amount_paise ?? 162500) / qty),
       );
       const discountPaise = Number(body.allocated_discount_paise ?? 0);
       const shippingPaise = Number(body.shipping_paise ?? 0);

@@ -183,4 +183,63 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
     expect(JSON.stringify(auditInsert!.values)).not.toContain("rzp_test_old_secret");
     expect(JSON.stringify(auditInsert!.values)).not.toContain("492811");
   });
+
+  it("persists and hydrates Invexa One parcel & return billing records via strictly parameterized SQL (Migration 0004)", async () => {
+    const { InvexaBillingService } = await import("../integrations/invexa/invexa-billing-service.js");
+    const db = new RecordingMockSqlDb();
+    const repo = new DffPostgresRepository(db);
+    const invexa = new InvexaBillingService({ billingEnabled: true, persistence: repo });
+
+    const shipRes = await invexa.billShipment({
+      order_id: "DFF-2027-PG01",
+      parcel_id: "P1",
+      ordered_at: "2027-01-04T10:00:00Z",
+      payment_method: "cod",
+      customer: {
+        name: "PG Persistence Test",
+        phone: "9829012345",
+        line1: "MI Road",
+        city: "Jaipur",
+        state: "Rajasthan",
+        pincode: "302001",
+      },
+      carrier: "Delhivery",
+      awb: "DLVPG0001",
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(shipRes.ok).toBe(true);
+    const delivRes = await invexa.markDelivered("DFF-2027-PG01", "P1");
+    expect(delivRes.ok).toBe(true);
+
+    const retRes = await invexa.billReturn({
+      return_id: "RET-PG-01",
+      order_id: "DFF-2027-PG01",
+      parcel_id: "P1",
+      lines: [{ line_id: "L1", qty: 1, condition: "good" }],
+      reason: "Customer returned unopened",
+      refund_method: "bank",
+      refund_reference: "UTRPG202701",
+    });
+    expect(retRes.ok).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 10));
+
+    const parcelUpsert = db.queries.find((q) => q.text.includes("INSERT INTO dff_invexa_parcel_billing"));
+    const returnUpsert = db.queries.find((q) => q.text.includes("INSERT INTO dff_invexa_return_billing"));
+    expect(parcelUpsert).toBeDefined();
+    expect(parcelUpsert!.values?.length).toBe(30);
+    expect(parcelUpsert!.values).toContain("WEB/2627/000001");
+    expect(returnUpsert).toBeDefined();
+    expect(returnUpsert!.values?.length).toBe(24);
+    expect(returnUpsert!.values).toContain("WEBC/2627/000001");
+
+    const fresh = new InvexaBillingService({ billingEnabled: true });
+    fresh.hydrateFromPersistence({
+      parcels: [shipRes.record],
+      returns: [retRes.record],
+    });
+    expect(fresh.getParcelBilling("DFF-2027-PG01", "P1")?.external_number).toBe("WEB/2627/000001");
+    expect(fresh.getReturnBilling("RET-PG-01")?.credit_note_number).toBe("WEBC/2627/000001");
+  });
 });

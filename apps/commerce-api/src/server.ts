@@ -904,9 +904,20 @@ if (pgPool && pgRepository) {
   void pgPool
     .query("SELECT 1")
     .then(() => runMigrationsUp(pgPool))
-    .then(() => {
+    .then(async () => {
       audit.attachSink(pgRepository);
-      console.log("[DFFCommerce API] Connected to PostgreSQL & verified extension migrations.");
+      invexaBilling.attachPersistence(pgRepository);
+      const [persistedParcels, persistedReturns] = await Promise.all([
+        pgRepository.listInvexaParcelBillings(),
+        pgRepository.listInvexaReturnBillings(),
+      ]);
+      invexaBilling.hydrateFromPersistence({
+        parcels: persistedParcels,
+        returns: persistedReturns,
+      });
+      console.log(
+        `[DFFCommerce API] Connected to PostgreSQL, verified migrations & hydrated ${persistedParcels.length} Invexa parcel(s) + ${persistedReturns.length} return(s).`,
+      );
     })
     .catch(() => {
       console.log("[DFFCommerce API] PostgreSQL unavailable — running with local domain memory store.");
@@ -1036,8 +1047,15 @@ server.listen(port, "0.0.0.0", () => {
   console.log(`[DFFCommerce API] Listening on http://0.0.0.0:${port}`);
 });
 
+// Guide v2 Section 9: Automatic periodic retry sweep for failed Invexa shipments (10s..30m up to 6h -> DLQ)
+const invexaRetryTimer = setInterval(() => {
+  void invexaBilling.processDueRetries(Date.now()).catch(() => undefined);
+}, 15_000);
+invexaRetryTimer.unref();
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    clearInterval(invexaRetryTimer);
     server.close(() => {
       if (pgPool) {
         void pgPool.end().finally(() => process.exit(0));

@@ -53,6 +53,8 @@ export interface PaymentAttemptRecord {
   payment_method: "prepaid" | "cod";
   payment_status: PaymentStatus;
   amount_paise: number;
+  invoice_total_paise?: number;
+  points_value_paise?: number;
   currency: "INR";
   razorpay_order_id: string | null;
   razorpay_payment_id: string | null;
@@ -235,6 +237,7 @@ export class CheckoutPaymentService {
     idempotency_key: string;
     payment_method: "prepaid" | "cod";
     current_cart_version: number;
+    points_value_paise?: number;
     now_ms?: number;
   }):
     | { ok: true; attempt: PaymentAttemptRecord }
@@ -306,8 +309,18 @@ export class CheckoutPaymentService {
       reservationIds.push(res.reservation.id);
     }
 
+    // Guide v2 Section 7: Reward points are a payment method, NOT a discount.
+    // invoice_total_paise stays equal to the full GST-inclusive total; customer pays (invoice_total - points_value_paise).
+    const invoiceTotalPaise = quote.totals.total_paise;
+    const rawPtsValue = Number.isFinite(params.points_value_paise)
+      ? Math.max(0, Math.floor(params.points_value_paise ?? 0))
+      : 0;
+    const verifiedPointsValuePaise = Math.min(invoiceTotalPaise, rawPtsValue);
+    const payablePaise = Math.max(0, invoiceTotalPaise - verifiedPointsValuePaise);
+
     const isCod = params.payment_method === "cod";
-    if (isCod) {
+    const paidFullyByPoints = !isCod && payablePaise === 0;
+    if (isCod || paidFullyByPoints) {
       for (const rid of reservationIds) {
         this.deps.inventory.consume(rid, now);
       }
@@ -319,13 +332,16 @@ export class CheckoutPaymentService {
       quote_id: quote.quote_id,
       cart_id: quote.cart_id,
       payment_method: params.payment_method,
-      payment_status: isCod ? "cod_due" : "pending",
-      amount_paise: quote.totals.total_paise,
+      payment_status: isCod ? "cod_due" : paidFullyByPoints ? "captured" : "pending",
+      amount_paise: payablePaise,
+      invoice_total_paise: invoiceTotalPaise,
+      points_value_paise: verifiedPointsValuePaise,
       currency: "INR",
-      razorpay_order_id: isCod ? null : `order_${attemptId.replace(/-/g, "").slice(0, 14)}`,
+      razorpay_order_id:
+        isCod || paidFullyByPoints ? null : `order_${attemptId.replace(/-/g, "").slice(0, 14)}`,
       razorpay_payment_id: null,
       reservation_ids: reservationIds,
-      order_confirmed: isCod,
+      order_confirmed: isCod || paidFullyByPoints,
       created_at_ms: now,
     };
 

@@ -86,6 +86,8 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
   const [grossWeightG, setGrossWeightG] = useState(565);
   const [courierId, setCourierId] = useState("sr_delhivery_surface");
   const [ndrNote, setNdrNote] = useState("NDR customer contacted — reattempt tomorrow 11 AM");
+  const [newTaskOrderId, setNewTaskOrderId] = useState("");
+  const [newTaskSku, setNewTaskSku] = useState("DFF-MAMRA-500G");
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadWarehouse = useCallback(async () => {
@@ -166,14 +168,20 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
   };
 
   const handleCreateTask = async () => {
+    const trimmedOrderId = newTaskOrderId.trim();
     const res = await adminFetch<{ fulfillment: FulfillmentDto }>("/v1/admin/fulfillments", session, {
       method: "POST",
-      body: JSON.stringify({ expected_sku: "DFF-MAMRA-500G", expected_qty: 1 }),
+      body: JSON.stringify({
+        ...(trimmedOrderId ? { order_id: trimmedOrderId } : {}),
+        expected_sku: newTaskSku,
+        expected_qty: 1,
+      }),
     });
     if (res.ok) {
       setSelectedTaskId(res.data.fulfillment.fulfillment_id);
       setScanInput(res.data.fulfillment.expected_sku);
-      setMessage({ type: "ok", text: `Created task for ${res.data.fulfillment.order_id}.` });
+      setNewTaskOrderId("");
+      setMessage({ type: "ok", text: `Created task for ${res.data.fulfillment.order_id} (${res.data.fulfillment.expected_sku}).` });
       await loadWarehouse();
     } else {
       setMessage({ type: "err", text: res.message });
@@ -273,7 +281,7 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
               Warehouse Pick / Pack / QC / Handover Station (T08 Live API)
             </h2>
           </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
             {tasks.length > 0 && (
               <select
                 value={activeTask.fulfillment_id}
@@ -287,6 +295,25 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
                 ))}
               </select>
             )}
+            <input
+              value={newTaskOrderId}
+              onChange={(e) => setNewTaskOrderId(e.target.value)}
+              placeholder="Order ID (auto)"
+              aria-label="Custom Order ID (optional)"
+              style={{ width: "140px", minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.75rem" }}
+            />
+            <select
+              value={newTaskSku}
+              onChange={(e) => setNewTaskSku(e.target.value)}
+              aria-label="New task SKU"
+              style={{ minHeight: "34px", padding: "4px 8px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, fontSize: "0.75rem" }}
+            >
+              <option value="DFF-MAMRA-500G">DFF-MAMRA-500G</option>
+              <option value="DFF-MAMRA-250G">DFF-MAMRA-250G</option>
+              <option value="DFF-W180-500G">DFF-W180-500G</option>
+              <option value="DFF-WAL-250G">DFF-WAL-250G</option>
+              <option value="DFF-MDJ-500G">DFF-MDJ-500G</option>
+            </select>
             <button
               type="button"
               onClick={() => void handleCreateTask()}

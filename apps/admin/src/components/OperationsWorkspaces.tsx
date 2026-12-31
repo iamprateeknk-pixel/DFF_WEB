@@ -507,6 +507,7 @@ interface InvexaStatusPayload {
   counts: {
     billed_parcels: number;
     needs_attention_parcels: number;
+    pending_retries?: number;
     held_for_compliance: number;
     credited_returns: number;
     dead_lettered: number;
@@ -619,6 +620,25 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
       );
     } else {
       setMsg(`Invexa check failed (${res.status}): ${res.message}`);
+    }
+  };
+
+  const runInvexaDueRetries = async () => {
+    const res = await adminFetch<{
+      attempted: number;
+      billed: number;
+      still_failing: number;
+      dead_lettered: number;
+      status: InvexaStatusPayload;
+    }>("/v1/admin/invexa/retries/run", session, { method: "POST", body: JSON.stringify({}) });
+    if (res.ok) {
+      setInvexaStatus(res.data.status);
+      setMsg(
+        `Invexa retry sweep complete: ${res.data.attempted} attempted, ${res.data.billed} billed, ${res.data.still_failing} still failing, ${res.data.dead_lettered} moved to 6h DLQ.`,
+      );
+      void loadFinance();
+    } else {
+      setMsg(`Invexa retry sweep failed (${res.status}): ${res.message}`);
     }
   };
 
@@ -791,6 +811,10 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
               <strong>{invexaStatus?.counts.billed_parcels ?? 0}</strong> • Needs Attention:{" "}
               <strong style={{ color: (invexaStatus?.counts.needs_attention_parcels ?? 0) > 0 ? "#B91C1C" : dffColors.sage }}>
                 {invexaStatus?.counts.needs_attention_parcels ?? 0}
+              </strong>{" "}
+              • Pending Retries: <strong>{invexaStatus?.counts.pending_retries ?? 0}</strong> • 6h DLQ:{" "}
+              <strong style={{ color: (invexaStatus?.counts.dead_lettered ?? 0) > 0 ? "#B91C1C" : dffColors.sage }}>
+                {invexaStatus?.counts.dead_lettered ?? 0}
               </strong>
             </div>
           </div>
@@ -830,6 +854,23 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
               }}
             >
               Run Invexa SKU Check (`check`)
+            </button>
+            <button
+              type="button"
+              onClick={() => void runInvexaDueRetries()}
+              style={{
+                minHeight: "36px",
+                padding: "0 12px",
+                borderRadius: "6px",
+                border: `1px solid ${dffColors.border}`,
+                backgroundColor: dffColors.white,
+                color: dffColors.brandNavy,
+                fontWeight: 600,
+                fontSize: "0.78rem",
+                cursor: "pointer",
+              }}
+            >
+              Run Due Retries
             </button>
           </div>
         </div>
@@ -953,8 +994,8 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
         {msg && <div style={{ marginBottom: "10px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{msg}</div>}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {(fin?.invoices ?? []).map((inv) => (
-            <div key={inv.id} style={{ padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", fontSize: "0.8125rem" }}>
-              <div>
+            <div key={inv.id} style={{ padding: "12px", borderRadius: "6px", backgroundColor: dffColors.ivory, border: `1px solid ${dffColors.border}`, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", fontSize: "0.8125rem" }}>
+              <div style={{ flex: "1 1 320px", minWidth: 0, overflowWrap: "anywhere" }}>
                 <strong>{inv.invoice_number}</strong> (Order {inv.order_id} • {inv.snapshot.supply_type} •{" "}
                 <code>issued_by={inv.issued_by ?? "website"}</code>)
                 <div style={{ color: dffColors.mutedText }}>
@@ -965,7 +1006,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
                 type="button"
                 disabled={inv.net_receivable_paise < 25000}
                 onClick={() => void issueCredit(inv.id)}
-                style={{ minHeight: "34px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer" }}
+                style={{ minHeight: "34px", padding: "0 12px", borderRadius: "6px", border: "none", backgroundColor: dffColors.brandNavy, color: dffColors.white, fontWeight: 600, cursor: "pointer", flexShrink: 0, whiteSpace: "nowrap" }}
               >
                 Issue ₹250 Credit Note (Owner Approval)
               </button>

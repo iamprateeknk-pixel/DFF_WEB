@@ -994,6 +994,12 @@ paths:
       security: [{ staffSession: [] }]
       responses:
         "200": { description: Per-SKU found/HSN/GST verification table }
+  /v1/admin/invexa/retries/run:
+    post:
+      summary: Trigger Section 9 due retry sweep for failed Invexa One shipment billing calls (10s..30m up to 6h DLQ)
+      security: [{ staffSession: [] }]
+      responses:
+        "200": { description: Retry sweep summary (attempted, billed, still_failing, dead_lettered) }
   /v1/admin/invexa/parcels/{id}/{action}:
     post:
       summary: Execute Invexa One parcel call (ship/retry, delivered, undelivered, or bills refresh)

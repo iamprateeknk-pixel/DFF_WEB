@@ -692,4 +692,251 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
     });
     expect(okHandover.status).toBe(200);
   });
+
+  it("Section 7 HTTP Checkout Points-as-Payment-Method + Anti-Spoofing + B2B GSTIN: Razorpay/COD collects grand_total - points_value while Invexa bills full grand_total", async () => {
+    const { svc } = createFixture();
+    const catalogue = new CatalogueService([], []);
+    const inventory = new InventoryReservationService();
+    inventory.setStock("var_mamra_500", "loc_jaipur_hq", 20);
+    const warehouse = new WarehouseFulfillmentService();
+    const policy = {
+      provider: "delhivery" as const,
+      provider_service_id: "dlv_direct_surface",
+      service_name: "Delhivery Direct",
+      enabled: true,
+      priority: 1,
+      cod_allowed: true,
+      max_weight_g: 10000,
+      max_freight_paise: 15000,
+      excluded_states: [] as string[],
+      excluded_pins: [] as string[],
+      version: 1,
+    };
+    const checkout = new CheckoutPaymentService({
+      pickupPin: "302001",
+      freeShippingThresholdPaise: 149900,
+      flatShippingPaise: 9900,
+      codFeePaise: 0,
+      quoteTtlMs: 900_000,
+      razorpaySecret: "test-rzp-secret",
+      razorpayWebhookSecret: "test-rzp-secret",
+      shiprocket: {
+        fetchQuotes: async () => [
+          {
+            provider: "delhivery",
+            provider_service_id: "dlv_direct_surface",
+            service_name: "Delhivery Direct",
+            freight_paise: 6500,
+            eta_days: 3,
+            cod_supported: true,
+          },
+        ],
+      },
+      inventory,
+      getLocalCourierPolicies: () => [policy],
+    });
+    const server = createCommerceFacadeServer({
+      catalogue,
+      checkout,
+      tracking: new BrandedTrackingService(),
+      warehouse,
+      inventory,
+      invexaBilling: svc,
+      courierPolicies: [policy],
+      resolveStaffPrincipal: createStaffPrincipalResolver({ allowSandboxHeaders: true }),
+    });
+    activeServer = server;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+
+    // 1. Hold 100 real Invexa points (₹100.00) on draft order DFF-2027-PTSWEB
+    const holdRes = await svc.holdPoints({
+      order_id: "DFF-2027-PTSWEB",
+      phone: "9829012345",
+      points: 100,
+      goods_total_paise: 162500,
+    });
+    expect(holdRes.ok).toBe(true);
+
+    // 2. Create checkout quote for ₹1,625.00 COD order
+    const quoteRes = await fetch(`${base}/v1/checkout/quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        delivery_pin: "302001",
+        delivery_state: "Rajasthan",
+        payment_preference: "cod",
+        cart: {
+          cart_id: "cart_pts_1",
+          cart_version: 1,
+          location_id: "loc_jaipur_hq",
+          subtotal_paise: 162500,
+          discount_paise: 0,
+          gross_weight_g: 560,
+          items: [{ variant_id: "var_mamra_500", quantity: 1 }],
+        },
+      }),
+    });
+    expect(quoteRes.status).toBe(200);
+    const quoteBody = (await quoteRes.json()) as { quote_id: string };
+
+    // 3. Anti-spoofing check: fake unheld order_id must NOT reduce amount_paise!
+    const spoofRes = await fetch(`${base}/v1/checkout/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "9829012345" },
+      body: JSON.stringify({
+        quote_id: quoteBody.quote_id,
+        idempotency_key: "idem_spoof_pts",
+        payment_method: "cod",
+        current_cart_version: 1,
+        points_used: 9999,
+        points_hold_order_id: "FAKE-UNHELD-ORDER",
+      }),
+    });
+    expect(spoofRes.status).toBe(201);
+    const spoofBody = (await spoofRes.json()) as {
+      attempt: { amount_paise: number; invoice_total_paise: number; points_value_paise: number };
+    };
+    expect(spoofBody.attempt.points_value_paise).toBe(0);
+    expect(spoofBody.attempt.amount_paise).toBe(162500);
+
+    // 4. Real server-verified hold + B2B buyer_gstin: customer pays ₹1,525 while invoice_total_paise remains ₹1,625!
+    const realRes = await fetch(`${base}/v1/checkout/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-dff-cart-owner": "9829012345" },
+      body: JSON.stringify({
+        quote_id: quoteBody.quote_id,
+        idempotency_key: "idem_real_pts_b2b",
+        payment_method: "cod",
+        current_cart_version: 1,
+        points_used: 100,
+        points_hold_order_id: "DFF-2027-PTSWEB",
+        buyer_gstin: "08AAACC1234A1Z5",
+        customer_name: "Jaipur Heritage Hotels",
+        customer_phone: "9829012345",
+        delivery_line1: "12 MI Road",
+        delivery_city: "Jaipur",
+        delivery_state: "Rajasthan",
+        delivery_pincode: "302001",
+      }),
+    });
+    expect(realRes.status).toBe(201);
+    const realBody = (await realRes.json()) as {
+      attempt: { amount_paise: number; invoice_total_paise: number; points_value_paise: number };
+      order: { order_id: string; amount_paise: number; invoice_total_paise: number; buyer_gstin: string };
+    };
+    expect(realBody.attempt.invoice_total_paise).toBe(162500);
+    expect(realBody.attempt.points_value_paise).toBe(10000);
+    expect(realBody.attempt.amount_paise).toBe(152500);
+    expect(realBody.order.order_id).toBe("DFF-2027-PTSWEB");
+    expect(realBody.order.buyer_gstin).toBe("08AAACC1234A1Z5");
+
+    // 5. Pick -> Pack -> QC -> Assign AWB triggers Invexa Ship with FULL ₹1,625 GST invoice & ₹1,525 to_pay!
+    const createdTask = warehouse.listFulfillments().find((f) => f.order_id === "DFF-2027-PTSWEB")!;
+    warehouse.scanPick({
+      fulfillment_id: createdTask.fulfillment_id,
+      scanned_sku: "DFF-MAMRA-500G",
+      lot_id: "LOT-B2B",
+      lot_expiry_iso: "2027-12-31T00:00:00Z",
+    });
+    warehouse.packAndWeigh({
+      fulfillment_id: createdTask.fulfillment_id,
+      scanned_sku: "DFF-MAMRA-500G",
+      gross_weight_g: 560,
+    });
+    warehouse.recordQcPass(createdTask.fulfillment_id);
+
+    const assignRes = await fetch(`${base}/v1/admin/parcels/${createdTask.fulfillment_id}/assign`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-dff-staff-role": "owner",
+        "x-dff-staff-mfa": "true",
+      },
+      body: JSON.stringify({ courier_service_id: "dlv_direct_surface", awb_number: "DLVB2BPTS01" }),
+    });
+    expect(assignRes.status).toBe(200);
+    const assignBody = (await assignRes.json()) as {
+      invexa_billing: {
+        billing_status: string;
+        total_paise: number;
+        points_used: number;
+        points_value_paise: number;
+        to_pay_paise: number;
+      };
+    };
+    expect(assignBody.invexa_billing.billing_status).toBe("billed");
+    expect(assignBody.invexa_billing.total_paise).toBe(162500);
+    expect(assignBody.invexa_billing.points_used).toBe(100);
+    expect(assignBody.invexa_billing.points_value_paise).toBe(10000);
+    expect(assignBody.invexa_billing.to_pay_paise).toBe(152500);
+  });
+
+  it("Section 9 Automated Retry Worker: processDueRetries() recovers transient 503 failure once due", async () => {
+    let failCount = 1;
+    const retrySvc = new InvexaBillingService({
+      billingEnabled: true,
+      invexaUrl: "https://invexaretail.com/v1/channels/hooks/test-co/website",
+      invexaKey: "retry-live-key",
+      fetchImpl: async () => {
+        if (failCount > 0) {
+          failCount -= 1;
+          return {
+            status: 503,
+            ok: false,
+            json: async () => ({ code: "bill_not_ready", message: "Temporarily busy", retryable: true }),
+          };
+        }
+        return {
+          status: 200,
+          ok: true,
+          json: async () => ({
+            invoice_number: "WEB/2627/000077",
+            invoice_date: "2027-01-05",
+            document_url: "https://invexaretail.com/docs/WEB-2627-000077",
+            taxable_paise: 154762,
+            cgst_paise: 3869,
+            sgst_paise: 3869,
+            igst_paise: 0,
+            total_paise: 162500,
+            points_used: 0,
+            points_value_paise: 0,
+            to_pay_paise: 162500,
+            hold_for: [],
+            repeated: false,
+          }),
+        };
+      },
+    });
+
+    const t0 = Date.now();
+    const first = await retrySvc.billShipment(
+      {
+        order_id: "DFF-2027-RETRY01",
+        parcel_id: "P1",
+        ordered_at: new Date(t0).toISOString(),
+        payment_method: "cod",
+        customer: { name: "Retry Test", phone: "9829012345", line1: "MI Road", city: "Jaipur", state: "08", pincode: "302001" },
+        carrier: "Delhivery",
+        awb: "DLVRETRY01",
+        lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+        grand_total_paise: 162500,
+      },
+      t0,
+    );
+    expect(first.ok).toBe(false);
+    expect(first.record.billing_status).toBe("needs_attention");
+    expect(retrySvc.getStatusSummary().counts.pending_retries).toBe(1);
+
+    // Before next_retry_at (t0 + 5s) -> not due yet
+    const earlySweep = await retrySvc.processDueRetries(t0 + 5_000);
+    expect(earlySweep.attempted).toBe(0);
+
+    // After next_retry_at (t0 + 15s) -> auto-retries and bills!
+    const dueSweep = await retrySvc.processDueRetries(t0 + 15_000);
+    expect(dueSweep).toEqual({ attempted: 1, billed: 1, still_failing: 0, dead_lettered: 0 });
+    expect(retrySvc.getParcelBilling("DFF-2027-RETRY01", "P1")?.external_number).toBe("WEB/2627/000077");
+    expect(retrySvc.getStatusSummary().counts.pending_retries).toBe(0);
+  });
 });

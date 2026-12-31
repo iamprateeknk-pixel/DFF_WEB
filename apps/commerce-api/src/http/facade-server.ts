@@ -59,6 +59,8 @@ export interface ConfirmedOrderRecord {
   payment_status: string;
   razorpay_payment_id?: string | null;
   amount_paise: number;
+  invoice_total_paise?: number;
+  points_value_paise?: number;
   tracking_token: string;
   channel?: string;
   channel_order_id?: string | null;
@@ -251,6 +253,8 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
     paymentMethod: "prepaid" | "cod";
     paymentStatus: string;
     amountPaise: number;
+    invoiceTotalPaise?: number;
+    pointsValuePaise?: number;
     razorpayPaymentId?: string | null;
     cityState?: string;
     memberPhone?: string | null;
@@ -413,6 +417,8 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       payment_status: params.paymentStatus,
       razorpay_payment_id: params.razorpayPaymentId ?? null,
       amount_paise: params.amountPaise,
+      invoice_total_paise: params.invoiceTotalPaise ?? params.amountPaise,
+      points_value_paise: params.pointsValuePaise ?? 0,
       tracking_token: trackingToken,
       channel: "website",
       channel_order_id: null,
@@ -679,11 +685,24 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
       if (method === "POST" && path === "/v1/checkout/attempt") {
         const body = await readJsonBody(req);
         const ownerId = String(req.headers["x-dff-cart-owner"] ?? "guest");
+        const holdOrderId =
+          typeof body.points_hold_order_id === "string" && body.points_hold_order_id.trim()
+            ? body.points_hold_order_id.trim()
+            : null;
+        // Security: Never trust client-supplied points rupee offset; derive strictly from server-side Invexa hold!
+        const verifiedHold =
+          holdOrderId && deps.invexaBilling?.isBillingEnabled()
+            ? deps.invexaBilling.getActivePointsHold(holdOrderId)
+            : null;
+        const verifiedPointsValuePaise = verifiedHold?.value_paise ?? 0;
+        const verifiedPointsUsed = verifiedHold?.points ?? 0;
+
         const resAttempt = deps.checkout.createAttempt({
           quote_id: String(body.quote_id ?? ""),
           idempotency_key: String(body.idempotency_key ?? ""),
           payment_method: body.payment_method === "cod" ? "cod" : "prepaid",
           current_cart_version: Number(body.current_cart_version ?? 0),
+          points_value_paise: verifiedPointsValuePaise,
         });
         if (!resAttempt.ok) {
           const status = resAttempt.code === "QUOTE_NOT_FOUND" ? 404 : 409;
@@ -699,11 +718,13 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             paymentMethod: resAttempt.attempt.payment_method,
             paymentStatus: resAttempt.attempt.payment_status,
             amountPaise: resAttempt.attempt.amount_paise,
+            invoiceTotalPaise: resAttempt.attempt.invoice_total_paise ?? resAttempt.attempt.amount_paise,
+            pointsValuePaise: resAttempt.attempt.points_value_paise ?? verifiedPointsValuePaise,
             cityState: typeof body.city_state === "string" ? body.city_state : undefined,
-            memberPhone: typeof body.member_phone === "string" ? body.member_phone : null,
-            pointsUsed: typeof body.points_used === "number" ? body.points_used : 0,
-            pointsHoldOrderId:
-              typeof body.points_hold_order_id === "string" ? body.points_hold_order_id : null,
+            memberPhone:
+              verifiedHold?.phone ?? (typeof body.member_phone === "string" ? body.member_phone : null),
+            pointsUsed: verifiedPointsUsed,
+            pointsHoldOrderId: verifiedHold ? holdOrderId : null,
             customerName: typeof body.customer_name === "string" ? body.customer_name : undefined,
             customerPhone: typeof body.customer_phone === "string" ? body.customer_phone : undefined,
             customerEmail: typeof body.customer_email === "string" ? body.customer_email : null,
@@ -753,17 +774,28 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
         }
         let order: ConfirmedOrderRecord | null = null;
         if (verifyRes.status === "confirmed") {
+          const holdOrderId =
+            typeof body.points_hold_order_id === "string" && body.points_hold_order_id.trim()
+              ? body.points_hold_order_id.trim()
+              : null;
+          const verifiedHold =
+            holdOrderId && deps.invexaBilling?.isBillingEnabled()
+              ? deps.invexaBilling.getActivePointsHold(holdOrderId)
+              : null;
           order = createOrderFromConfirmedAttempt({
             ownerId,
             attemptId: verifyRes.attempt.attempt_id,
             paymentMethod: verifyRes.attempt.payment_method,
             paymentStatus: verifyRes.attempt.payment_status,
             amountPaise: verifyRes.attempt.amount_paise,
+            invoiceTotalPaise: verifyRes.attempt.invoice_total_paise ?? verifyRes.attempt.amount_paise,
+            pointsValuePaise: verifyRes.attempt.points_value_paise ?? verifiedHold?.value_paise ?? 0,
             razorpayPaymentId: String(body.razorpay_payment_id ?? ""),
-            memberPhone: typeof body.member_phone === "string" ? body.member_phone : null,
-            pointsUsed: typeof body.points_used === "number" ? body.points_used : 0,
-            pointsHoldOrderId:
-              typeof body.points_hold_order_id === "string" ? body.points_hold_order_id : null,
+            cityState: typeof body.city_state === "string" ? body.city_state : undefined,
+            memberPhone:
+              verifiedHold?.phone ?? (typeof body.member_phone === "string" ? body.member_phone : null),
+            pointsUsed: verifiedHold?.points ?? 0,
+            pointsHoldOrderId: verifiedHold ? holdOrderId : null,
             customerName: typeof body.customer_name === "string" ? body.customer_name : undefined,
             customerPhone: typeof body.customer_phone === "string" ? body.customer_phone : undefined,
             customerEmail: typeof body.customer_email === "string" ? body.customer_email : null,
@@ -1091,9 +1123,14 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           assigned.record.parcel_id
         ) {
           const linkedOrder = orders.get(assigned.record.order_id);
-          const unitPrice = Number(body.order_total_paise ?? linkedOrder?.amount_paise ?? 162500);
+          const fullInvoiceTotal = Number(
+            body.order_total_paise ??
+              linkedOrder?.invoice_total_paise ??
+              linkedOrder?.amount_paise ??
+              162500,
+          );
           const qty = Math.max(1, assigned.record.expected_qty);
-          const perPackPrice = Math.round(unitPrice / qty);
+          const perPackPrice = Math.round(fullInvoiceTotal / qty);
           const payMethod =
             linkedOrder?.payment_method ?? (body.payment_method === "cod" ? "cod" : "prepaid");
           const shipCall = await deps.invexaBilling.billShipment({
