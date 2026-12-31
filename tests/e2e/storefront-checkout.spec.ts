@@ -34,19 +34,29 @@ for (const viewport of [
       await expect(page.getByText(/Mamra/i).first()).toBeVisible();
     });
 
-    test("T02 / T03 / V3-04: checkout-only automatic 6-digit PIN verification", async ({ page }) => {
+    test("T02 / T03 / V3-04: checkout-only automatic 6-digit PIN verification & autofill", async ({
+      page,
+    }) => {
       await page.goto(`${BASE_URL}/products/iranian-mamra-almonds`);
-      await page.getByRole("button", { name: /Add to Cart/i }).first().click();
+      await page.getByRole("button", { name: /Add .*to Cart/i }).first().click();
 
       await page.goto(`${BASE_URL}/checkout`);
-      const pinInput = page.getByLabel(/Delivery PIN Code/i);
+      const pinInput = page.getByLabel(/6-Digit PIN Code/i);
       await expect(pinInput).toBeVisible();
 
-      // Valid serviceable PIN (Jaipur 302001) triggers automatic check
+      // Valid serviceable PIN (Jaipur 302001) triggers automatic check & City/State autofill
       await pinInput.fill("302001");
-      await expect(page.getByText(/Delivery available|Serviceable/i)).toBeVisible({
+      await expect(page.getByLabel(/^City$/i)).toHaveValue("Jaipur");
+      await expect(page.getByLabel(/^State$/i)).toHaveValue("Rajasthan");
+      await expect(
+        page.getByText(/Verified via Commerce API|Enabled DFF courier|Free shipping unlocked/i),
+      ).toBeVisible({
         timeout: 8000,
       });
+
+      // Optional Email & Free Gift Note toggle work cleanly without mandatory friction
+      await page.getByRole("button", { name: /Add Free Gift Card Note/i }).click();
+      await expect(page.getByLabel(/Free Gift Message/i)).toBeVisible();
 
       // Unserviceable PIN (302099) blocks payment while preserving cart (T03)
       await pinInput.fill("302099");
@@ -59,6 +69,18 @@ for (const viewport of [
       await expect(page.getByText(/Serviceability Unknown|Payment Paused/i)).toBeVisible({
         timeout: 8000,
       });
+    });
+
+    test("Trust & Localization: site-wide EN/Hindi toggle and true HTTP 404 on unknown SKU", async ({
+      page,
+    }) => {
+      await page.goto(BASE_URL);
+      await page.getByRole("button", { name: /हिंदी|Switch language/i }).first().click();
+      await expect(page.getByRole("heading", { level: 1 })).toContainText(/शुद्ध ग्रेडेड ड्राई फ्रूट्स/);
+
+      const notFoundRes = await page.goto(`${BASE_URL}/products/non-existent-pack-slug`);
+      expect(notFoundRes?.status()).toBe(404);
+      await expect(page.getByText(/Page or Pack Not Found/i)).toBeVisible();
     });
   });
 }
