@@ -12,9 +12,9 @@ out/
 
 # Environment files (never commit real secrets)
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
+!.env.vps.example
 
 # Logs & diagnostics
 logs/

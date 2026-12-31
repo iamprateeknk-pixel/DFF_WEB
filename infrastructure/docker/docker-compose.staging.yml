@@ -51,12 +51,28 @@ services:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in env}
       COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in env}
+      TRACKING_TOKEN_SECRET: ${TRACKING_TOKEN_SECRET:-staging-tracking-secret-replace-me}
       STORE_CORS: ${STORE_CORS:?Set STORE_CORS in env}
       ADMIN_CORS: ${ADMIN_CORS:?Set ADMIN_CORS in env}
+      RAZORPAY_MODE: ${RAZORPAY_MODE:-test}
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      SHIPROCKET_DEFAULT_PICKUP_PIN: ${SHIPROCKET_DEFAULT_PICKUP_PIN:-302001}
+      SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
+      SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
       SHIPROCKET_WEBHOOK_TOKEN: ${SHIPROCKET_WEBHOOK_TOKEN:-}
+      SHIPMOZO_PUBLIC_KEY: ${SHIPMOZO_PUBLIC_KEY:-}
+      SHIPMOZO_PRIVATE_KEY: ${SHIPMOZO_PRIVATE_KEY:-}
+      SHIPMOZO_WEBHOOK_TOKEN: ${SHIPMOZO_WEBHOOK_TOKEN:-}
+      DELHIVERY_API_TOKEN: ${DELHIVERY_API_TOKEN:-}
+      DELHIVERY_PICKUP_LOCATION: ${DELHIVERY_PICKUP_LOCATION:-DFF_JAIPUR_HQ}
+      DELHIVERY_WEBHOOK_TOKEN: ${DELHIVERY_WEBHOOK_TOKEN:-}
+      BLUEDART_LOGIN_ID: ${BLUEDART_LOGIN_ID:-}
+      BLUEDART_LICENCE_KEY: ${BLUEDART_LICENCE_KEY:-}
+      BLUEDART_CUSTOMER_CODE: ${BLUEDART_CUSTOMER_CODE:-}
+      BLUEDART_JWT_TOKEN: ${BLUEDART_JWT_TOKEN:-}
+      BLUEDART_WEBHOOK_TOKEN: ${BLUEDART_WEBHOOK_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,12 +85,16 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.storefront
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api-staging.dryfruitfarm.in}
+        STOREFRONT_URL: ${STOREFRONT_URL:-https://staging.dryfruitfarm.in}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_COMMERCE_API_URL: ${NEXT_PUBLIC_COMMERCE_API_URL:?Set NEXT_PUBLIC_COMMERCE_API_URL in env}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api-staging.dryfruitfarm.in}
+      STOREFRONT_URL: ${STOREFRONT_URL:-https://staging.dryfruitfarm.in}
     depends_on:
       commerce-api:
         condition: service_healthy
@@ -85,6 +105,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.admin
+      args:
+        VITE_API_URL: ${NEXT_PUBLIC_API_URL:-https://api-staging.dryfruitfarm.in}
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

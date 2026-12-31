@@ -6,6 +6,8 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/admin ./apps/admin
 RUN pnpm install --frozen-lockfile --filter @dff/admin...
+ARG VITE_API_URL=http://localhost:9000
+ENV VITE_API_URL=${VITE_API_URL}
 RUN pnpm --filter "./packages/*" build && pnpm --filter @dff/admin build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runner
