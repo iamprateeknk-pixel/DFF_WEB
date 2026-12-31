@@ -907,16 +907,38 @@ if (pgPool && pgRepository) {
     .then(async () => {
       audit.attachSink(pgRepository);
       invexaBilling.attachPersistence(pgRepository);
-      const [persistedParcels, persistedReturns] = await Promise.all([
+      // Ensure parent channel rows exist in dff_marketplace_channel before hydrating/writing child tables
+      await Promise.all(
+        marketplaceHub.listChannels().map((ch) => pgRepository.upsertMarketplaceChannel(ch)),
+      );
+      marketplaceHub.attachPersistence(pgRepository);
+      const [
+        persistedParcels,
+        persistedReturns,
+        persistedMpChannels,
+        persistedMpOrders,
+        persistedMpSettlements,
+        persistedMpReturns,
+      ] = await Promise.all([
         pgRepository.listInvexaParcelBillings(),
         pgRepository.listInvexaReturnBillings(),
+        pgRepository.listMarketplaceChannels(),
+        pgRepository.listMarketplaceOrders(),
+        pgRepository.listMarketplaceSettlements(),
+        pgRepository.listMarketplaceReturns(),
       ]);
       invexaBilling.hydrateFromPersistence({
         parcels: persistedParcels,
         returns: persistedReturns,
       });
+      marketplaceHub.hydrateFromPersistence({
+        channels: persistedMpChannels,
+        orders: persistedMpOrders,
+        settlements: persistedMpSettlements,
+        returns: persistedMpReturns,
+      });
       console.log(
-        `[DFFCommerce API] Connected to PostgreSQL, verified migrations & hydrated ${persistedParcels.length} Invexa parcel(s) + ${persistedReturns.length} return(s).`,
+        `[DFFCommerce API] Connected to PostgreSQL, verified migrations 0001..0004 & hydrated ${persistedParcels.length} Invexa parcel(s), ${persistedReturns.length} Invexa return(s), ${persistedMpOrders.length} Marketplace order(s).`,
       );
     })
     .catch(() => {

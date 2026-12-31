@@ -242,4 +242,151 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
     expect(fresh.getParcelBilling("DFF-2027-PG01", "P1")?.external_number).toBe("WEB/2627/000001");
     expect(fresh.getReturnBilling("RET-PG-01")?.credit_note_number).toBe("WEBC/2627/000001");
   });
+
+  it("persists and hydrates Marketplace Hub channels, listings, orders, settlements & returns (Migration 0003) and validates Invexa production env", async () => {
+    const { CatalogueService } = await import("../modules/catalogue/catalogue-service.js");
+    const { InventoryReservationService } = await import("../modules/inventory/reservation-service.js");
+    const { FinancialDocumentService } = await import("../modules/taxation/financial-document-service.js");
+    const { WarehouseFulfillmentService } = await import("../modules/fulfillment/warehouse-service.js");
+    const { MarketplaceHubService } = await import("../modules/marketplace/marketplace-hub-service.js");
+    const { validateCommerceEnv } = await import("../config/env.js");
+
+    const db = new RecordingMockSqlDb();
+    const repo = new DffPostgresRepository(db);
+    const catalogue = new CatalogueService(
+      [{ id: "cat_alm", slug: "almonds", name: "Almonds", parent_id: null, visible: true }],
+      [
+        {
+          id: "prod_m",
+          slug: "mamra",
+          name: "Mamra Almonds",
+          category_id: "cat_alm",
+          status: "published",
+          aliases: [],
+          description: "Mamra",
+          food_profile: {
+            ingredients: "100% Almonds",
+            allergens: "Tree Nuts",
+            storage: "Cool dry place",
+            shelf_life: "6 months",
+            origin: "Iran",
+            grade: "Bold",
+            fssai_verified_date: "2026-12-01",
+            manufacturer_packer: "Chirasvi Retail Pvt. Ltd.",
+            nutrition_per_100g: { energy_kcal: 608, protein_g: 21, carbs_g: 19, fat_g: 52, fiber_g: 12 },
+          },
+          variants: [
+            {
+              id: "var_mamra_500",
+              sku: "DFF-MAMRA-500G",
+              barcode: null,
+              label: "500 g",
+              net_weight_g: 500,
+              gross_weight_g: 560,
+              mrp_paise: 185000,
+              price_paise: 162500,
+              hsn_code: "08021200",
+              gst_rate_bps: 500,
+              archived: false,
+            },
+          ],
+        },
+      ],
+    );
+    const inventory = new InventoryReservationService();
+    inventory.setStock("var_mamra_500", "loc_jaipur_hq", 50);
+    const hub = new MarketplaceHubService({
+      catalogue,
+      inventory,
+      finance: new FinancialDocumentService(),
+      warehouse: new WarehouseFulfillmentService(),
+      persistence: repo,
+    });
+
+    hub.configureChannel("flipkart", { allocation_pct: 75 });
+    const listingRes = hub.upsertListing({
+      channel: "flipkart",
+      internal_sku: "DFF-MAMRA-500G",
+      external_listing_id: "FSNMAMRA500PG",
+    });
+    expect(listingRes.ok).toBe(true);
+
+    const ordRes = hub.ingestOrderOrPo({
+      channel: "flipkart",
+      draft: {
+        external_order_id: "ODPG998877",
+        order_type: "b2c_order",
+        payment_mode: "prepaid",
+        buyer_name: "PG Buyer",
+        buyer_gstin: null,
+        buyer_state_code: "08",
+        dark_store_or_city: "Jaipur",
+        shipping_address_line: "MI Road",
+        sla_hours: 24,
+        items: [{ internal_sku: "DFF-MAMRA-500G", quantity: 1 }],
+      },
+    });
+    expect(ordRes.ok).toBe(true);
+    if (!ordRes.ok) return;
+
+    const settRes = hub.recordSettlement({
+      channel: "flipkart",
+      settlement_batch_id: "FLK-PG-W01",
+      external_order_id: "ODPG998877",
+      settled_net_paise: ordRes.order.expected_net_payout_paise,
+      bank_utr: "UTRPG998877",
+    });
+    expect(settRes.ok).toBe(true);
+
+    const retRes = hub.logMarketplaceReturn({
+      marketplace_order_id: ordRes.order.id,
+      internal_sku: "DFF-MAMRA-500G",
+      quantity: 1,
+      return_type: "rto",
+      actor_id: "staff_pg_test",
+    });
+    expect(retRes.ok).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(db.queries.some((q) => q.text.includes("INSERT INTO dff_marketplace_channel"))).toBe(true);
+    expect(db.queries.some((q) => q.text.includes("INSERT INTO dff_marketplace_listing"))).toBe(true);
+    expect(db.queries.some((q) => q.text.includes("INSERT INTO dff_marketplace_order"))).toBe(true);
+    expect(db.queries.some((q) => q.text.includes("INSERT INTO dff_marketplace_settlement"))).toBe(true);
+    expect(db.queries.some((q) => q.text.includes("INSERT INTO dff_marketplace_return"))).toBe(true);
+
+    // Verify validateCommerceEnv accepts valid live Invexa config & rejects placeholder URL when key is set
+    const validEnv = validateCommerceEnv({
+      NODE_ENV: "production",
+      DATABASE_URL: "postgres://dff:pass@postgres:5432/dff",
+      REDIS_URL: "redis://redis:6379",
+      JWT_SECRET: "a".repeat(32),
+      COOKIE_SECRET: "b".repeat(32),
+      STORE_CORS: "https://dryfruitfarm.in",
+      ADMIN_CORS: "https://admin.dryfruitfarm.in",
+      RAZORPAY_MODE: "live",
+      SHIPROCKET_DEFAULT_PICKUP_PIN: "302001",
+      INVEXA_BILLING_ENABLED: "true",
+      INVEXA_URL: "https://invexaretail.com/v1/channels/hooks/chirasvi-01/website",
+      INVEXA_KEY: "live-signing-secret-123456",
+    });
+    expect(validEnv.INVEXA_BILLING_ENABLED).toBe("true");
+
+    expect(() =>
+      validateCommerceEnv({
+        NODE_ENV: "production",
+        DATABASE_URL: "postgres://dff:pass@postgres:5432/dff",
+        REDIS_URL: "redis://redis:6379",
+        JWT_SECRET: "a".repeat(32),
+        COOKIE_SECRET: "b".repeat(32),
+        STORE_CORS: "https://dryfruitfarm.in",
+        ADMIN_CORS: "https://admin.dryfruitfarm.in",
+        RAZORPAY_MODE: "live",
+        SHIPROCKET_DEFAULT_PICKUP_PIN: "302001",
+        INVEXA_BILLING_ENABLED: "true",
+        INVEXA_URL: "https://invexaretail.com/v1/channels/hooks/{company_id}/website",
+        INVEXA_KEY: "live-signing-secret-123456",
+      }),
+    ).toThrow(/INVEXA_URL/);
+  });
 });

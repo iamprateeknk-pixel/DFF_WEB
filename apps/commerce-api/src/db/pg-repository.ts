@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { CourierPolicyRule } from "@dff/contracts";
+import type { CourierPolicyRule, MarketplaceChannelCode } from "@dff/contracts";
 import type { AuditEventRecord, AuditPersistenceSink } from "../modules/audit/audit-service.js";
 import type {
   InvexaChannel,
@@ -7,14 +7,21 @@ import type {
   InvexaReturnBillingRecord,
 } from "../integrations/invexa/types.js";
 import type { InvexaPersistenceSink } from "../integrations/invexa/invexa-billing-service.js";
+import type { MarketplacePersistenceSink } from "../modules/marketplace/marketplace-hub-service.js";
+import type {
+  MarketplaceChannelConfig,
+  MarketplaceOrderRecord,
+  MarketplaceReturnRecord,
+  MarketplaceSettlementRecord,
+  MarketplaceSkuListing,
+} from "../modules/marketplace/types.js";
 import type { SqlQueryable, SqlQueryResult } from "./migration-runner.js";
 
 /**
- * PostgreSQL Repository Adapter for DFF Extension Tables (V1.3 Sections 15, 16, 19 & Annex 03 + Invexa Guide v2).
+ * PostgreSQL Repository Adapter for DFF Extension Tables (V1.3 Sections 15, 16, 19 & Annex 03 + Marketplace 0003 + Invexa 0004).
  * - Uses pg.Pool with strictly parameterized SQL ($1..$n) — zero SQL string interpolation.
- * - Implements AuditPersistenceSink for append-only dff_audit_event writes.
- * - Implements InvexaPersistenceSink for crash-safe dff_invexa_parcel_billing & dff_invexa_return_billing durability.
- * - Provides health probe, courier policy sync, quote/attempt/invoice/outbox/loyalty persistence.
+ * - Implements AuditPersistenceSink, InvexaPersistenceSink & MarketplacePersistenceSink.
+ * - Provides health probe, courier policy sync, quote/attempt/invoice/outbox/loyalty/marketplace/invexa persistence.
  */
 
 const { Pool } = pg;
@@ -30,7 +37,9 @@ export function createPgPoolFromEnv(databaseUrl?: string): pg.Pool | null {
   });
 }
 
-export class DffPostgresRepository implements AuditPersistenceSink, InvexaPersistenceSink {
+export class DffPostgresRepository
+  implements AuditPersistenceSink, InvexaPersistenceSink, MarketplacePersistenceSink
+{
   constructor(private readonly db: SqlQueryable) {}
 
   async ping(): Promise<boolean> {
@@ -491,6 +500,459 @@ export class DffPostgresRepository implements AuditPersistenceSink, InvexaPersis
       error_message: r.error_message,
       last_payload: r.last_payload_json ?? null,
       updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+    }));
+  }
+
+  // =========================================================================
+  // Migration 0003: Omnichannel Marketplace & Quick-Commerce Hub Persistence
+  // =========================================================================
+
+  async upsertMarketplaceChannel(cfg: MarketplaceChannelConfig): Promise<void> {
+    await this.db.query(
+      `INSERT INTO dff_marketplace_channel
+        (channel_code, display_name, operating_model, enabled, mode, seller_or_vendor_id,
+         default_location_id, allocation_pct, safety_buffer_units, min_shelf_life_pct,
+         commission_bps, tcs_bps, tds_bps, auto_stock_sync, auto_invoice_on_pack,
+         masked_credential, last_synced_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::timestamptz, $18::timestamptz)
+       ON CONFLICT (channel_code)
+       DO UPDATE SET
+         display_name = EXCLUDED.display_name,
+         operating_model = EXCLUDED.operating_model,
+         enabled = EXCLUDED.enabled,
+         mode = EXCLUDED.mode,
+         seller_or_vendor_id = EXCLUDED.seller_or_vendor_id,
+         default_location_id = EXCLUDED.default_location_id,
+         allocation_pct = EXCLUDED.allocation_pct,
+         safety_buffer_units = EXCLUDED.safety_buffer_units,
+         min_shelf_life_pct = EXCLUDED.min_shelf_life_pct,
+         commission_bps = EXCLUDED.commission_bps,
+         tcs_bps = EXCLUDED.tcs_bps,
+         tds_bps = EXCLUDED.tds_bps,
+         auto_stock_sync = EXCLUDED.auto_stock_sync,
+         auto_invoice_on_pack = EXCLUDED.auto_invoice_on_pack,
+         masked_credential = EXCLUDED.masked_credential,
+         last_synced_at = EXCLUDED.last_synced_at,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        cfg.channel,
+        cfg.display_name,
+        cfg.operating_model,
+        cfg.enabled,
+        cfg.mode,
+        cfg.seller_or_vendor_id,
+        cfg.default_location_id,
+        cfg.allocation_pct,
+        cfg.safety_buffer_units,
+        cfg.min_shelf_life_pct,
+        cfg.commission_bps,
+        cfg.tcs_bps,
+        cfg.tds_bps,
+        cfg.auto_stock_sync,
+        cfg.auto_invoice_on_pack,
+        cfg.masked_credential,
+        cfg.last_synced_at,
+        cfg.updated_at,
+      ],
+    );
+  }
+
+  async listMarketplaceChannels(): Promise<
+    Array<Partial<MarketplaceChannelConfig> & { channel: MarketplaceChannelCode }>
+  > {
+    const res: SqlQueryResult<{
+      channel_code: MarketplaceChannelCode;
+      enabled: boolean;
+      mode: MarketplaceChannelConfig["mode"];
+      seller_or_vendor_id: string | null;
+      default_location_id: string;
+      allocation_pct: number;
+      safety_buffer_units: number;
+      min_shelf_life_pct: number;
+      commission_bps: number;
+      tcs_bps: number;
+      tds_bps: number;
+      auto_stock_sync: boolean;
+      auto_invoice_on_pack: boolean;
+      masked_credential: string;
+      last_synced_at: string | Date | null;
+      updated_at: string | Date;
+    }> = await this.db.query(
+      `SELECT channel_code, enabled, mode, seller_or_vendor_id, default_location_id,
+              allocation_pct, safety_buffer_units, min_shelf_life_pct, commission_bps,
+              tcs_bps, tds_bps, auto_stock_sync, auto_invoice_on_pack, masked_credential,
+              last_synced_at, updated_at
+       FROM dff_marketplace_channel`,
+    );
+
+    return res.rows.map((r) => ({
+      channel: r.channel_code,
+      enabled: Boolean(r.enabled),
+      mode: r.mode,
+      ...(r.seller_or_vendor_id ? { seller_or_vendor_id: r.seller_or_vendor_id } : {}),
+      default_location_id: r.default_location_id,
+      allocation_pct: Number(r.allocation_pct),
+      safety_buffer_units: Number(r.safety_buffer_units),
+      min_shelf_life_pct: Number(r.min_shelf_life_pct),
+      commission_bps: Number(r.commission_bps),
+      tcs_bps: Number(r.tcs_bps),
+      tds_bps: Number(r.tds_bps),
+      auto_stock_sync: Boolean(r.auto_stock_sync),
+      auto_invoice_on_pack: Boolean(r.auto_invoice_on_pack),
+      masked_credential: r.masked_credential,
+      last_synced_at:
+        r.last_synced_at instanceof Date ? r.last_synced_at.toISOString() : r.last_synced_at,
+      updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+    }));
+  }
+
+  async upsertMarketplaceListing(l: MarketplaceSkuListing): Promise<void> {
+    await this.db.query(
+      `INSERT INTO dff_marketplace_listing
+        (id, channel_code, variant_id, internal_sku, external_listing_id, external_sku,
+         ean_barcode, channel_mrp_paise, channel_price_paise, buffer_override_units,
+         active, last_pushed_qty, sync_status, last_pushed_at, updated_at)
+       VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::timestamptz, $15::timestamptz)
+       ON CONFLICT (channel_code, variant_id)
+       DO UPDATE SET
+         internal_sku = EXCLUDED.internal_sku,
+         external_listing_id = EXCLUDED.external_listing_id,
+         external_sku = EXCLUDED.external_sku,
+         ean_barcode = EXCLUDED.ean_barcode,
+         channel_mrp_paise = EXCLUDED.channel_mrp_paise,
+         channel_price_paise = EXCLUDED.channel_price_paise,
+         buffer_override_units = EXCLUDED.buffer_override_units,
+         active = EXCLUDED.active,
+         last_pushed_qty = EXCLUDED.last_pushed_qty,
+         sync_status = EXCLUDED.sync_status,
+         last_pushed_at = EXCLUDED.last_pushed_at,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        l.id,
+        l.channel,
+        l.variant_id,
+        l.internal_sku,
+        l.external_listing_id,
+        l.external_sku,
+        l.ean_barcode,
+        l.channel_mrp_paise,
+        l.channel_price_paise,
+        l.buffer_override_units,
+        l.active,
+        l.last_pushed_qty,
+        l.sync_status,
+        l.last_pushed_at,
+        l.updated_at,
+      ],
+    );
+  }
+
+  async upsertMarketplaceOrder(o: MarketplaceOrderRecord): Promise<void> {
+    await this.db.query(
+      `INSERT INTO dff_marketplace_order
+        (id, channel_code, order_type, external_order_id, status, buyer_name, buyer_gstin,
+         buyer_state_code, dark_store_or_city, fulfillment_location_id, sla_dispatch_by,
+         appointment_slot, asn_number, awb_number, courier_name, items_json,
+         gross_amount_paise, tax_paise, commission_paise, shipping_fee_paise, tcs_paise,
+         tds_paise, expected_net_payout_paise, invoice_id, invoice_number, challan_number,
+         grn_received_qty, shortage_credit_note_number, created_at, updated_at)
+       VALUES (
+         $1::uuid, $2, $3, $4, $5, $6, $7,
+         $8, $9, $10, $11::timestamptz,
+         $12, $13, $14, $15, $16::jsonb,
+         $17, $18, $19, $20, $21,
+         $22, $23, $24, $25, $26,
+         $27, $28, $29::timestamptz, $30::timestamptz
+       )
+       ON CONFLICT (channel_code, external_order_id)
+       DO UPDATE SET
+         status = EXCLUDED.status,
+         appointment_slot = EXCLUDED.appointment_slot,
+         asn_number = EXCLUDED.asn_number,
+         awb_number = EXCLUDED.awb_number,
+         courier_name = EXCLUDED.courier_name,
+         items_json = EXCLUDED.items_json,
+         gross_amount_paise = EXCLUDED.gross_amount_paise,
+         tax_paise = EXCLUDED.tax_paise,
+         commission_paise = EXCLUDED.commission_paise,
+         shipping_fee_paise = EXCLUDED.shipping_fee_paise,
+         tcs_paise = EXCLUDED.tcs_paise,
+         tds_paise = EXCLUDED.tds_paise,
+         expected_net_payout_paise = EXCLUDED.expected_net_payout_paise,
+         invoice_id = EXCLUDED.invoice_id,
+         invoice_number = EXCLUDED.invoice_number,
+         challan_number = EXCLUDED.challan_number,
+         grn_received_qty = EXCLUDED.grn_received_qty,
+         shortage_credit_note_number = EXCLUDED.shortage_credit_note_number,
+         updated_at = EXCLUDED.updated_at`,
+      [
+        o.id,
+        o.channel,
+        o.order_type,
+        o.external_order_id,
+        o.status,
+        o.buyer_name,
+        o.buyer_gstin,
+        o.buyer_state_code,
+        o.dark_store_or_city,
+        o.fulfillment_location_id,
+        o.sla_dispatch_by,
+        o.appointment_slot,
+        o.asn_number,
+        o.awb_number,
+        o.courier_name,
+        JSON.stringify(o.items),
+        o.gross_amount_paise,
+        o.tax_paise,
+        o.commission_paise,
+        o.shipping_fee_paise,
+        o.tcs_paise,
+        o.tds_paise,
+        o.expected_net_payout_paise,
+        o.invoice_id,
+        o.invoice_number,
+        o.challan_number,
+        o.grn_received_qty,
+        o.shortage_credit_note_number,
+        o.created_at,
+        o.updated_at,
+      ],
+    );
+  }
+
+  async listMarketplaceOrders(): Promise<MarketplaceOrderRecord[]> {
+    const res: SqlQueryResult<{
+      id: string;
+      channel_code: MarketplaceChannelCode;
+      order_type: MarketplaceOrderRecord["order_type"];
+      external_order_id: string;
+      status: MarketplaceOrderRecord["status"];
+      buyer_name: string;
+      buyer_gstin: string | null;
+      buyer_state_code: string;
+      dark_store_or_city: string;
+      fulfillment_location_id: string;
+      sla_dispatch_by: string | Date;
+      appointment_slot: string | null;
+      asn_number: string | null;
+      awb_number: string | null;
+      courier_name: string | null;
+      items_json: MarketplaceOrderRecord["items"];
+      gross_amount_paise: string | number;
+      tax_paise: string | number;
+      commission_paise: string | number;
+      shipping_fee_paise: string | number;
+      tcs_paise: string | number;
+      tds_paise: string | number;
+      expected_net_payout_paise: string | number;
+      invoice_id: string | null;
+      invoice_number: string | null;
+      challan_number: string | null;
+      grn_received_qty: number | null;
+      shortage_credit_note_number: string | null;
+      created_at: string | Date;
+      updated_at: string | Date;
+    }> = await this.db.query(
+      `SELECT id, channel_code, order_type, external_order_id, status, buyer_name, buyer_gstin,
+              buyer_state_code, dark_store_or_city, fulfillment_location_id, sla_dispatch_by,
+              appointment_slot, asn_number, awb_number, courier_name, items_json,
+              gross_amount_paise, tax_paise, commission_paise, shipping_fee_paise, tcs_paise,
+              tds_paise, expected_net_payout_paise, invoice_id, invoice_number, challan_number,
+              grn_received_qty, shortage_credit_note_number, created_at, updated_at
+       FROM dff_marketplace_order
+       ORDER BY created_at DESC`,
+    );
+
+    return res.rows.map((r) => {
+      const gross = Number(r.gross_amount_paise);
+      const tax = Number(r.tax_paise);
+      return {
+        id: r.id,
+        channel: r.channel_code,
+        channel_name: r.channel_code,
+        order_type: r.order_type,
+        external_order_id: r.external_order_id,
+        status: r.status,
+        payment_mode: r.order_type === "b2b_po" ? "b2b_credit_30d" : "prepaid",
+        buyer_name: r.buyer_name,
+        buyer_gstin: r.buyer_gstin,
+        buyer_state_code: r.buyer_state_code,
+        dark_store_or_city: r.dark_store_or_city,
+        shipping_address_line: r.dark_store_or_city,
+        fulfillment_location_id: r.fulfillment_location_id,
+        sla_dispatch_by:
+          r.sla_dispatch_by instanceof Date ? r.sla_dispatch_by.toISOString() : String(r.sla_dispatch_by),
+        appointment_slot: r.appointment_slot,
+        asn_number: r.asn_number,
+        awb_number: r.awb_number,
+        courier_name: r.courier_name,
+        items: r.items_json ?? [],
+        gross_amount_paise: gross,
+        taxable_value_paise: Math.max(0, gross - tax),
+        tax_paise: tax,
+        commission_paise: Number(r.commission_paise),
+        shipping_fee_paise: Number(r.shipping_fee_paise),
+        tcs_paise: Number(r.tcs_paise),
+        tds_paise: Number(r.tds_paise),
+        expected_net_payout_paise: Number(r.expected_net_payout_paise),
+        invoice_id: r.invoice_id,
+        invoice_number: r.invoice_number,
+        challan_number: r.challan_number,
+        grn_received_qty: r.grn_received_qty === null ? null : Number(r.grn_received_qty),
+        shortage_credit_note_number: r.shortage_credit_note_number,
+        reservation_ids: [],
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+        updated_at: r.updated_at instanceof Date ? r.updated_at.toISOString() : String(r.updated_at),
+      };
+    });
+  }
+
+  async upsertMarketplaceSettlement(s: MarketplaceSettlementRecord): Promise<void> {
+    await this.db.query(
+      `INSERT INTO dff_marketplace_settlement
+        (id, channel_code, settlement_batch_id, external_order_id, gross_amount_paise,
+         commission_paise, shipping_fee_paise, tcs_paise, tds_paise, return_deduction_paise,
+         expected_net_paise, settled_net_paise, variance_paise, bank_utr, status, reconciled_at)
+       VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::timestamptz)
+       ON CONFLICT (channel_code, settlement_batch_id, external_order_id)
+       DO UPDATE SET
+         settled_net_paise = EXCLUDED.settled_net_paise,
+         variance_paise = EXCLUDED.variance_paise,
+         bank_utr = EXCLUDED.bank_utr,
+         status = EXCLUDED.status,
+         reconciled_at = EXCLUDED.reconciled_at`,
+      [
+        s.id,
+        s.channel,
+        s.settlement_batch_id,
+        s.external_order_id,
+        s.gross_amount_paise,
+        s.commission_paise,
+        s.shipping_fee_paise,
+        s.tcs_paise,
+        s.tds_paise,
+        s.return_deduction_paise,
+        s.expected_net_paise,
+        s.settled_net_paise,
+        s.variance_paise,
+        s.bank_utr,
+        s.status,
+        s.reconciled_at,
+      ],
+    );
+  }
+
+  async listMarketplaceSettlements(): Promise<MarketplaceSettlementRecord[]> {
+    const res: SqlQueryResult<{
+      id: string;
+      channel_code: MarketplaceChannelCode;
+      settlement_batch_id: string;
+      external_order_id: string;
+      gross_amount_paise: string | number;
+      commission_paise: string | number;
+      shipping_fee_paise: string | number;
+      tcs_paise: string | number;
+      tds_paise: string | number;
+      return_deduction_paise: string | number;
+      expected_net_paise: string | number;
+      settled_net_paise: string | number;
+      variance_paise: string | number;
+      bank_utr: string;
+      status: MarketplaceSettlementRecord["status"];
+      reconciled_at: string | Date;
+    }> = await this.db.query(
+      `SELECT id, channel_code, settlement_batch_id, external_order_id, gross_amount_paise,
+              commission_paise, shipping_fee_paise, tcs_paise, tds_paise, return_deduction_paise,
+              expected_net_paise, settled_net_paise, variance_paise, bank_utr, status, reconciled_at
+       FROM dff_marketplace_settlement
+       ORDER BY reconciled_at DESC`,
+    );
+
+    return res.rows.map((r) => ({
+      id: r.id,
+      channel: r.channel_code,
+      settlement_batch_id: r.settlement_batch_id,
+      external_order_id: r.external_order_id,
+      gross_amount_paise: Number(r.gross_amount_paise),
+      commission_paise: Number(r.commission_paise),
+      shipping_fee_paise: Number(r.shipping_fee_paise),
+      tcs_paise: Number(r.tcs_paise),
+      tds_paise: Number(r.tds_paise),
+      return_deduction_paise: Number(r.return_deduction_paise),
+      expected_net_paise: Number(r.expected_net_paise),
+      settled_net_paise: Number(r.settled_net_paise),
+      variance_paise: Number(r.variance_paise),
+      bank_utr: r.bank_utr,
+      status: r.status,
+      reconciled_at:
+        r.reconciled_at instanceof Date ? r.reconciled_at.toISOString() : String(r.reconciled_at),
+    }));
+  }
+
+  async insertMarketplaceReturn(rec: MarketplaceReturnRecord): Promise<void> {
+    await this.db.query(
+      `INSERT INTO dff_marketplace_return
+        (id, channel_code, marketplace_order_id, external_order_id, internal_sku, quantity,
+         return_type, warehouse_quarantine_id, auto_restocked, claim_ref, claim_status,
+         credit_note_number, notes, created_at)
+       VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6, $7, $8, FALSE, $9, $10, $11, $12, $13::timestamptz)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        rec.id,
+        rec.channel,
+        rec.marketplace_order_id,
+        rec.external_order_id,
+        rec.internal_sku,
+        rec.quantity,
+        rec.return_type,
+        rec.warehouse_quarantine_id,
+        rec.claim_ref,
+        rec.claim_status,
+        rec.credit_note_number,
+        rec.notes,
+        rec.created_at,
+      ],
+    );
+  }
+
+  async listMarketplaceReturns(): Promise<MarketplaceReturnRecord[]> {
+    const res: SqlQueryResult<{
+      id: string;
+      channel_code: MarketplaceChannelCode;
+      marketplace_order_id: string;
+      external_order_id: string;
+      internal_sku: string;
+      quantity: number;
+      return_type: MarketplaceReturnRecord["return_type"];
+      warehouse_quarantine_id: string;
+      claim_ref: string | null;
+      claim_status: MarketplaceReturnRecord["claim_status"];
+      credit_note_number: string | null;
+      notes: string | null;
+      created_at: string | Date;
+    }> = await this.db.query(
+      `SELECT id, channel_code, marketplace_order_id, external_order_id, internal_sku, quantity,
+              return_type, warehouse_quarantine_id, claim_ref, claim_status, credit_note_number,
+              notes, created_at
+       FROM dff_marketplace_return
+       ORDER BY created_at DESC`,
+    );
+
+    return res.rows.map((r) => ({
+      id: r.id,
+      channel: r.channel_code,
+      marketplace_order_id: r.marketplace_order_id,
+      external_order_id: r.external_order_id,
+      internal_sku: r.internal_sku,
+      quantity: Number(r.quantity),
+      return_type: r.return_type,
+      warehouse_quarantine_id: r.warehouse_quarantine_id,
+      auto_restocked: false,
+      claim_ref: r.claim_ref,
+      claim_status: r.claim_status,
+      credit_note_number: r.credit_note_number,
+      notes: r.notes ?? "",
+      created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     }));
   }
 }

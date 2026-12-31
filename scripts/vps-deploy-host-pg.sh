@@ -38,7 +38,7 @@ for i in $(seq 1 30); do
 done
 
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T commerce-api \
-  node apps/commerce-api/dist/scripts/migrate.js
+  node apps/commerce-api/dist/scripts/migrate.js --require-db
 
 echo "==> [4/4] Verifying local upstream listeners for Host Nginx..."
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps

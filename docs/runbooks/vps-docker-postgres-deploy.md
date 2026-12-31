@@ -74,18 +74,39 @@ What this script does automatically:
 1. Validates `infrastructure/docker/docker-compose.prod.yml` against `.env.prod` (blocks if any `CHANGE_ME_` placeholders remain).
 2. Builds all 3 non-root production containers (`commerce-api`, `storefront` with `NEXT_PUBLIC_API_URL`, `admin` with `VITE_API_URL`).
 3. Starts **PostgreSQL 16** (with persistent Docker volume `dff_prod_pgdata`), **Redis 7**, **Commerce API**, **Storefront**, **Admin**, and **Caddy Auto-SSL**.
-4. Runs **PostgreSQL migrations** (`node apps/commerce-api/dist/scripts/migrate.js`) across all 26 tables without seeding synthetic test data.
+4. Runs **PostgreSQL migrations `0001..0004`** (`node apps/commerce-api/dist/scripts/migrate.js --require-db`) across all **34 tables** (core commerce, growth/documents, 7-channel Marketplace Hub, and Invexa One Billing) without seeding synthetic test data.
 5. Verifies `/health` and container status.
 
 ---
 
-## 5. Register Live Webhooks (Razorpay & 4 Couriers)
+## 5. Register Live Webhooks & Activate Invexa One Billing
+
+### A. Payment & 4 Courier Webhooks
 Once live on `https://api.<your-domain>`:
 - **Razorpay Dashboard → Webhooks**: `https://api.<your-domain>/v1/webhooks/razorpay` (Secret = `RAZORPAY_WEBHOOK_SECRET`)
 - **Blue Dart**: `https://api.<your-domain>/v1/webhooks/couriers/bluedart`
 - **Delhivery**: `https://api.<your-domain>/v1/webhooks/couriers/delhivery`
 - **Shiprocket**: `https://api.<your-domain>/v1/webhooks/couriers/shiprocket`
 - **Shipmozo**: `https://api.<your-domain>/v1/webhooks/couriers/shipmozo`
+
+### B. Omnichannel Marketplaces & Quick-Commerce Webhooks (7 Channels)
+- **Amazon India SP-API**: `https://api.<your-domain>/v1/webhooks/marketplaces/amazon_in`
+- **Flipkart Seller API**: `https://api.<your-domain>/v1/webhooks/marketplaces/flipkart`
+- **Meesho Supplier API**: `https://api.<your-domain>/v1/webhooks/marketplaces/meesho`
+- **Blinkit EDI**: `https://api.<your-domain>/v1/webhooks/marketplaces/blinkit`
+- **Swiggy Instamart**: `https://api.<your-domain>/v1/webhooks/marketplaces/swiggy_instamart`
+- **Zepto Brand Portal**: `https://api.<your-domain>/v1/webhooks/marketplaces/zepto`
+- **JioMart Seller**: `https://api.<your-domain>/v1/webhooks/marketplaces/jiomart`
+
+### C. Invexa One Billing & Unified Store+Website Reward Points (Guide v2)
+1. Share your VPS static public IPv4 (`curl -4 ifconfig.me`) with the Invexa One team if IP allowlisting is enabled.
+2. Add your live Invexa credentials to `.env.prod` (keeping `LOGIC_ERP_SYNC_ENABLED=false` separate from billing):
+   ```dotenv
+   INVEXA_BILLING_ENABLED=true
+   INVEXA_URL=https://invexaretail.com/v1/channels/hooks/<YOUR_COMPANY_ID>/website
+   INVEXA_KEY=<YOUR_INVEXA_SIGNING_KEY>
+   ```
+3. Re-run `./scripts/vps-deploy.sh` (or `./scripts/vps-deploy-host-pg.sh`), open **Admin → Payments & Finance**, click **Run Invexa SKU Check (`check`)** to verify every SKU's HSN & GST rate, and confirm per-channel billing toggles with your CA to prevent double GST reporting.
 
 ---
 

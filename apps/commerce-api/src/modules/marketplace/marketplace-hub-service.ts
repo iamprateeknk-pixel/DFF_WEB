@@ -29,12 +29,21 @@ import type {
  * Food Return Quarantine, and Bank Settlement Reconciliation.
  */
 
+export interface MarketplacePersistenceSink {
+  upsertMarketplaceChannel(cfg: MarketplaceChannelConfig): Promise<void>;
+  upsertMarketplaceListing(listing: MarketplaceSkuListing): Promise<void>;
+  upsertMarketplaceOrder(order: MarketplaceOrderRecord): Promise<void>;
+  upsertMarketplaceSettlement(settlement: MarketplaceSettlementRecord): Promise<void>;
+  insertMarketplaceReturn(ret: MarketplaceReturnRecord): Promise<void>;
+}
+
 export interface MarketplaceHubDeps {
   catalogue: CatalogueService;
   inventory: InventoryReservationService;
   finance: FinancialDocumentService;
   warehouse: WarehouseFulfillmentService;
   outbox?: DurableOutboxWorker;
+  persistence?: MarketplacePersistenceSink;
   adapters?: MarketplaceChannelAdapter[];
   sellerStateCode?: string;
   fiscalYear?: string;
@@ -78,6 +87,7 @@ export class MarketplaceHubService {
   private readonly stockSyncLogs: MarketplaceStockSyncLog[] = [];
   private readonly settlements = new Map<string, MarketplaceSettlementRecord>();
   private readonly returns = new Map<string, MarketplaceReturnRecord>();
+  private persistence?: MarketplacePersistenceSink;
   private pullSeq = 10;
   private asnSeq = 100;
   private readonly sellerStateCode: string;
@@ -86,6 +96,7 @@ export class MarketplaceHubService {
   constructor(private readonly deps: MarketplaceHubDeps) {
     this.sellerStateCode = deps.sellerStateCode ?? "08"; // Rajasthan
     this.fiscalYear = deps.fiscalYear ?? "FY26-27";
+    this.persistence = deps.persistence;
 
     const adapters = deps.adapters ?? createDefaultMarketplaceAdapters();
     for (const adapter of adapters) {
@@ -119,6 +130,64 @@ export class MarketplaceHubService {
         updated_at: new Date().toISOString(),
       });
     }
+  }
+
+  attachPersistence(sink: MarketplacePersistenceSink): void {
+    this.persistence = sink;
+  }
+
+  /** Rehydrates saved Marketplace Hub state from PostgreSQL on startup (Migration 0003). */
+  hydrateFromPersistence(data: {
+    channels?: Array<Partial<MarketplaceChannelConfig> & { channel: MarketplaceChannelCode }>;
+    listings?: MarketplaceSkuListing[];
+    orders?: MarketplaceOrderRecord[];
+    settlements?: MarketplaceSettlementRecord[];
+    returns?: MarketplaceReturnRecord[];
+  }): void {
+    for (const ch of data.channels ?? []) {
+      const existing = this.channels.get(ch.channel);
+      if (existing) {
+        Object.assign(existing, ch);
+      }
+    }
+    for (const l of data.listings ?? []) {
+      this.listings.set(this.listingKey(l.channel, l.variant_id), structuredClone(l));
+    }
+    for (const o of data.orders ?? []) {
+      this.orders.set(o.id, structuredClone(o));
+      this.externalOrderIndex.set(`${o.channel}::${o.external_order_id}`, o.id);
+    }
+    for (const s of data.settlements ?? []) {
+      this.settlements.set(s.id, structuredClone(s));
+    }
+    for (const r of data.returns ?? []) {
+      this.returns.set(r.id, structuredClone(r));
+    }
+  }
+
+  private persistChannel(cfg: MarketplaceChannelConfig): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertMarketplaceChannel(structuredClone(cfg)).catch(() => undefined);
+  }
+
+  private persistListing(listing: MarketplaceSkuListing): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertMarketplaceListing(structuredClone(listing)).catch(() => undefined);
+  }
+
+  private persistOrder(order: MarketplaceOrderRecord): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertMarketplaceOrder(structuredClone(order)).catch(() => undefined);
+  }
+
+  private persistSettlement(rec: MarketplaceSettlementRecord): void {
+    if (!this.persistence) return;
+    void this.persistence.upsertMarketplaceSettlement(structuredClone(rec)).catch(() => undefined);
+  }
+
+  private persistReturn(rec: MarketplaceReturnRecord): void {
+    if (!this.persistence) return;
+    void this.persistence.insertMarketplaceReturn(structuredClone(rec)).catch(() => undefined);
   }
 
   private listingKey(channel: MarketplaceChannelCode, variantId: string): string {
@@ -233,6 +302,7 @@ export class MarketplaceHubService {
     cfg.masked_credential = adapter.getMaskedCredential();
     cfg.mode = !cfg.enabled ? "disabled" : cfg.configured ? "live" : "sandbox";
     cfg.updated_at = new Date().toISOString();
+    this.persistChannel(cfg);
 
     return structuredClone(cfg);
   }
@@ -245,6 +315,7 @@ export class MarketplaceHubService {
     }
     const result = await adapter.testConnection();
     cfg.last_synced_at = new Date().toISOString();
+    this.persistChannel(cfg);
     return result;
   }
 
@@ -327,6 +398,7 @@ export class MarketplaceHubService {
     };
 
     this.listings.set(key, listing);
+    this.persistListing(listing);
     return { ok: true, listing: structuredClone(listing) };
   }
 
@@ -592,6 +664,7 @@ export class MarketplaceHubService {
     this.orders.set(order.id, order);
     this.externalOrderIndex.set(dedupKey, order.id);
     cfg.last_synced_at = nowIso;
+    this.persistOrder(order);
     return { ok: true, order: structuredClone(order), deduplicated: false };
   }
 
@@ -685,6 +758,7 @@ export class MarketplaceHubService {
     order.reservation_ids = reservedIds;
     order.status = "stock_reserved";
     order.updated_at = new Date().toISOString();
+    this.persistOrder(order);
 
     // Auto fan-out updated ATP to all connected channels!
     let fanoutSynced = 0;
@@ -797,6 +871,7 @@ export class MarketplaceHubService {
       this.generateGstInvoiceForOrder(order.id);
     }
 
+    this.persistOrder(order);
     return { ok: true, order: structuredClone(order) };
   }
 
@@ -841,6 +916,7 @@ export class MarketplaceHubService {
       order.status = "invoiced";
     }
     order.updated_at = new Date().toISOString();
+    this.persistOrder(order);
 
     return { ok: true, order: structuredClone(order), invoice };
   }
@@ -888,6 +964,7 @@ export class MarketplaceHubService {
     }
     order.status = "dispatched";
     order.updated_at = new Date().toISOString();
+    this.persistOrder(order);
     return { ok: true, order: structuredClone(order) };
   }
 
@@ -947,6 +1024,7 @@ export class MarketplaceHubService {
       });
     }
 
+    this.persistOrder(order);
     return {
       ok: true,
       order: structuredClone(order),
@@ -1005,6 +1083,7 @@ export class MarketplaceHubService {
     if (params.return_type === "rto" || params.return_type === "customer_return") {
       order.status = "rto_returned";
       order.updated_at = new Date().toISOString();
+      this.persistOrder(order);
     }
 
     const rec: MarketplaceReturnRecord = {
@@ -1027,6 +1106,7 @@ export class MarketplaceHubService {
     };
 
     this.returns.set(rec.id, rec);
+    this.persistReturn(rec);
     return { ok: true, return_record: structuredClone(rec) };
   }
 
@@ -1082,6 +1162,7 @@ export class MarketplaceHubService {
     };
 
     this.settlements.set(rec.id, rec);
+    this.persistSettlement(rec);
     return { ok: true, settlement: structuredClone(rec) };
   }
 
