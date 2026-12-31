@@ -242,9 +242,26 @@ export function PackVisual({
     );
   }
 
-  // Default: Front Heritage Stand-Up Pouch Artwork (compact for tiles or full for PDP)
+  // Default: Front Heritage Stand-Up Pouch Artwork (or real studio photo when product.imageUrl is configured)
   const pouchWidth = compact ? 112 : 168;
   const pouchHeight = compact ? 132 : 200;
+
+  // Split long product titles cleanly across 2 balanced lines inside the SVG label window
+  const words = product.name.split(" ");
+  let titleLine1 = product.name;
+  let titleLine2 = "";
+  if (product.name.length > 18 && words.length > 1) {
+    let acc = "";
+    for (const w of words) {
+      if ((acc ? `${acc} ${w}` : w).length <= 18) {
+        acc = acc ? `${acc} ${w}` : w;
+      } else {
+        titleLine2 = titleLine2 ? `${titleLine2} ${w}` : w;
+      }
+    }
+    titleLine1 = acc || words[0]!;
+    if (titleLine2.length > 20) titleLine2 = `${titleLine2.slice(0, 19)}…`;
+  }
 
   return (
     <div
@@ -256,124 +273,152 @@ export function PackVisual({
         padding: compact ? "4px 0" : "8px 0",
       }}
     >
-      <svg
-        width={pouchWidth}
-        height={pouchHeight}
-        viewBox="0 0 180 216"
-        role="img"
-        aria-label={`Dry Fruit Farm ${product.name} ${variant.label} airtight pouch`}
-        style={{ filter: "drop-shadow(0 6px 12px rgba(2,5,21,0.14))", flexShrink: 0 }}
-      >
-        <defs>
-          <linearGradient id={`pouch_${product.id}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#0A1433" />
-            <stop offset="100%" stopColor="#020515" />
-          </linearGradient>
-        </defs>
-        {/* Stand-up pouch silhouette */}
-        <path
-          d="M18 14 Q18 6 26 6 L154 6 Q162 6 162 14 L170 198 Q170 210 158 210 L22 210 Q10 210 10 198 Z"
-          fill={`url(#pouch_${product.id})`}
-          stroke="#C8A252"
-          strokeWidth="2.5"
+      {product.imageUrl ? (
+        <img
+          src={product.imageUrl}
+          alt={`Dry Fruit Farm ${product.name} ${variant.label}`}
+          width={pouchWidth}
+          height={pouchHeight}
+          style={{
+            objectFit: "contain",
+            borderRadius: "8px",
+            maxWidth: `${pouchWidth}px`,
+            maxHeight: `${pouchHeight}px`,
+          }}
         />
-        {/* Zip-lock tear strip */}
-        <line x1="20" y1="24" x2="160" y2="24" stroke="#C8A252" strokeWidth="1.2" strokeDasharray="4 3" />
-        <line x1="18" y1="30" x2="162" y2="30" stroke="#475569" strokeWidth="1" />
-        {/* Brand Crest */}
-        <text
-          x="90"
-          y="50"
-          textAnchor="middle"
-          fill="#C8A252"
-          fontSize="9.5"
-          fontWeight="700"
-          letterSpacing="1.6"
-          fontFamily="system-ui, sans-serif"
+      ) : (
+        <svg
+          width={pouchWidth}
+          height={pouchHeight}
+          viewBox="0 0 180 216"
+          role="img"
+          aria-label={`Dry Fruit Farm ${product.name} ${variant.label} airtight pouch`}
+          style={{ filter: "drop-shadow(0 6px 12px rgba(2,5,21,0.14))", flexShrink: 0 }}
         >
-          DRY FRUIT FARM
-        </text>
-        <text
-          x="90"
-          y="62"
-          textAnchor="middle"
-          fill="#EFE3CB"
-          fontSize="7"
-          fontFamily="system-ui, sans-serif"
-        >
-          CHIRASVI RETAIL • JAIPUR
-        </text>
-        {/* Center Heritage Label Window */}
-        <rect x="24" y="72" width="132" height="84" rx="8" fill="#FAF8F2" stroke="#C8A252" strokeWidth="1.5" />
-        <text
-          x="90"
-          y="91"
-          textAnchor="middle"
-          fill="#2F6B48"
-          fontSize="7.5"
-          fontWeight="700"
-          fontFamily="system-ui, sans-serif"
-        >
-          {product.category.toUpperCase()}
-        </text>
-        <text
-          x="90"
-          y="108"
-          textAnchor="middle"
-          fill="#020515"
-          fontSize="10.5"
-          fontWeight="800"
-          fontFamily="system-ui, sans-serif"
-        >
-          {product.name.length > 20 ? `${product.name.slice(0, 19)}…` : product.name}
-        </text>
-        <text
-          x="90"
-          y="123"
-          textAnchor="middle"
-          fill="#475569"
-          fontSize="7.5"
-          fontFamily="system-ui, sans-serif"
-        >
-          {product.disclosure.grade.slice(0, 26)}
-        </text>
-        <rect x="46" y="132" width="88" height="17" rx="4" fill="#020515" />
-        <text
-          x="90"
-          y="143.5"
-          textAnchor="middle"
-          fill="#FAF8F2"
-          fontSize="8.5"
-          fontWeight="700"
-          fontFamily="system-ui, sans-serif"
-        >
-          NET WT: {variant.label.toUpperCase()}
-        </text>
-        {/* Bottom Trust Strip on Pouch */}
-        <text
-          x="90"
-          y="174"
-          textAnchor="middle"
-          fill="#EFE3CB"
-          fontSize="7.5"
-          fontWeight="600"
-          fontFamily="system-ui, sans-serif"
-        >
-          ORIGIN: {originShort.toUpperCase().slice(0, 22)}
-        </text>
-        <rect x="34" y="182" width="112" height="16" rx="8" fill="#2F6B48" />
-        <text
-          x="90"
-          y="193"
-          textAnchor="middle"
-          fill="#FFFFFF"
-          fontSize="7"
-          fontWeight="700"
-          fontFamily="system-ui, sans-serif"
-        >
-          100% PURE • N2 FLUSHED
-        </text>
-      </svg>
+          <defs>
+            <linearGradient id={`pouch_${product.id}`} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#0A1433" />
+              <stop offset="100%" stopColor="#020515" />
+            </linearGradient>
+          </defs>
+          {/* Stand-up pouch silhouette */}
+          <path
+            d="M18 14 Q18 6 26 6 L154 6 Q162 6 162 14 L170 198 Q170 210 158 210 L22 210 Q10 210 10 198 Z"
+            fill={`url(#pouch_${product.id})`}
+            stroke="#C8A252"
+            strokeWidth="2.5"
+          />
+          {/* Zip-lock tear strip */}
+          <line x1="20" y1="24" x2="160" y2="24" stroke="#C8A252" strokeWidth="1.2" strokeDasharray="4 3" />
+          <line x1="18" y1="30" x2="162" y2="30" stroke="#475569" strokeWidth="1" />
+          {/* Brand Crest */}
+          <text
+            x="90"
+            y="49"
+            textAnchor="middle"
+            fill="#C8A252"
+            fontSize="9.5"
+            fontWeight="700"
+            letterSpacing="1.6"
+            fontFamily="system-ui, sans-serif"
+          >
+            DRY FRUIT FARM
+          </text>
+          <text
+            x="90"
+            y="60"
+            textAnchor="middle"
+            fill="#EFE3CB"
+            fontSize="6.8"
+            fontFamily="system-ui, sans-serif"
+          >
+            CHIRASVI RETAIL • JAIPUR
+          </text>
+          {/* Center Heritage Label Window */}
+          <rect x="22" y="68" width="136" height="90" rx="8" fill="#FAF8F2" stroke="#C8A252" strokeWidth="1.5" />
+          <text
+            x="90"
+            y="84"
+            textAnchor="middle"
+            fill="#2F6B48"
+            fontSize="7.2"
+            fontWeight="700"
+            fontFamily="system-ui, sans-serif"
+          >
+            {product.category.toUpperCase()}
+          </text>
+          <text
+            x="90"
+            y={titleLine2 ? "98" : "104"}
+            textAnchor="middle"
+            fill="#020515"
+            fontSize="9.5"
+            fontWeight="800"
+            fontFamily="system-ui, sans-serif"
+          >
+            {titleLine1}
+          </text>
+          {titleLine2 && (
+            <text
+              x="90"
+              y="110"
+              textAnchor="middle"
+              fill="#020515"
+              fontSize="9.5"
+              fontWeight="800"
+              fontFamily="system-ui, sans-serif"
+            >
+              {titleLine2}
+            </text>
+          )}
+          <text
+            x="90"
+            y="124"
+            textAnchor="middle"
+            fill="#475569"
+            fontSize="7.2"
+            fontFamily="system-ui, sans-serif"
+          >
+            {product.disclosure.grade.slice(0, 26)}
+          </text>
+          <rect x="44" y="133" width="92" height="17" rx="4" fill="#020515" />
+          <text
+            x="90"
+            y="144.5"
+            textAnchor="middle"
+            fill="#FAF8F2"
+            fontSize="8.5"
+            fontWeight="700"
+            fontFamily="system-ui, sans-serif"
+          >
+            NET WT: {variant.label.toUpperCase()}
+          </text>
+          {/* Bottom Trust Strip on Pouch */}
+          <text
+            x="90"
+            y="174"
+            textAnchor="middle"
+            fill="#EFE3CB"
+            fontSize="7.5"
+            fontWeight="600"
+            fontFamily="system-ui, sans-serif"
+          >
+            ORIGIN: {originShort.toUpperCase().slice(0, 22)}
+          </text>
+          <rect x="34" y="182" width="112" height="16" rx="8" fill="#2F6B48" />
+          <text
+            x="90"
+            y="193"
+            textAnchor="middle"
+            fill="#FFFFFF"
+            fontSize="7"
+            fontWeight="700"
+            fontFamily="system-ui, sans-serif"
+          >
+            100% PURE • N2 FLUSHED
+          </text>
+        </svg>
+      )}
 
       {!compact && (
         <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxWidth: "220px", fontSize: "0.78rem" }}>

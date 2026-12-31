@@ -7,6 +7,7 @@ import { AlertTriangle, CheckCircle2, Clock, PackageCheck, Search, Truck } from 
 import { dffColors } from "@dff/design-tokens";
 import { formatUtcToIst } from "@dff/ui";
 import { StorefrontShell } from "@/components/StorefrontShell";
+import { useLanguage } from "@/components/LanguageContext";
 import { getApiBaseUrl } from "@/lib/collections";
 
 interface ParcelView {
@@ -61,6 +62,7 @@ const DEMO_VIEW: { order_id: string; recipient_city_state: string; parcels: Parc
 };
 
 function TrackingLookupInner() {
+  const { lang } = useLanguage();
   const searchParams = useSearchParams();
   const initialToken = searchParams.get("token") ?? "";
   const [tokenInput, setTokenInput] = useState(initialToken);
@@ -101,10 +103,13 @@ function TrackingLookupInner() {
 
   return (
     <main style={{ maxWidth: "960px", margin: "0 auto", padding: "24px 20px" }}>
-      <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Track Your Dry Fruit Farm Order</h1>
+      <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>
+        {lang === "hi" ? "अपना ड्राई फ्रूट फार्म ऑर्डर ट्रैक करें" : "Track Your Dry Fruit Farm Order"}
+      </h1>
       <p style={{ margin: "0 0 18px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-        Branded tracking timeline displaying verified internal warehouse milestones and actual
-        carrier scan events in IST. AWB creation alone never marks an order as shipped (V3-05).
+        {lang === "hi"
+          ? "जयपुर वेयरहाउस पैकिंग से लेकर Blue Dart, Delhivery, Shiprocket व Shipmozo लाइव स्कैन तक रीयल-टाइम IST ट्रैकिंग।"
+          : "Branded tracking timeline displaying verified internal warehouse milestones and actual carrier scan events in IST. AWB creation alone never marks an order as shipped (V3-05)."}
       </p>
 
       {/* Signed Guest Token Lookup */}
@@ -118,7 +123,11 @@ function TrackingLookupInner() {
         <input
           value={tokenInput}
           onChange={(e) => setTokenInput(e.target.value)}
-          placeholder="Paste signed guest tracking token from your order confirmation..."
+          placeholder={
+            lang === "hi"
+              ? "ऑर्डर कन्फर्मेशन से मिला ट्रैकिंग टोकन पेस्ट करें..."
+              : "Paste signed guest tracking token from your order confirmation..."
+          }
           style={{
             flex: 1,
             minWidth: "260px",
@@ -146,7 +155,14 @@ function TrackingLookupInner() {
             cursor: "pointer",
           }}
         >
-          <Search size={16} /> {loading ? "Checking..." : "Lookup Tracking"}
+          <Search size={16} />{" "}
+          {loading
+            ? lang === "hi"
+              ? "जाँच हो रही है..."
+              : "Checking..."
+            : lang === "hi"
+              ? "ट्रैकिंग देखें"
+              : "Lookup Tracking"}
         </button>
       </form>
 

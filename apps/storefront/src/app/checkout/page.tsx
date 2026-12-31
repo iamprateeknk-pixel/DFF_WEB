@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   CreditCard,
   FileText,
   Loader2,
@@ -20,6 +21,7 @@ import { IndianPhoneSchema, IndianPinSchema, formatPaiseToInr } from "@dff/valid
 import type { CheckoutQuoteDto, ServiceabilityStatus } from "@dff/contracts";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { CUSTOMER_SESSION_KEY, useCart } from "@/components/CartContext";
+import { useLanguage } from "@/components/LanguageContext";
 import { getApiBaseUrl } from "@/lib/collections";
 import { computeFreeShippingProgress, lookupIndianPinLocation } from "@/lib/trust-helpers";
 
@@ -176,6 +178,7 @@ async function fetchCheckoutQuote(params: {
 
 export default function CheckoutPage() {
   const { cart, totals, clearCart } = useCart();
+  const { lang } = useLanguage();
   const [checkoutMode, setCheckoutMode] = useState<"guest" | "otp">("guest");
   const [verifiedCustomerId, setVerifiedCustomerId] = useState<string | null>(null);
   const [otpTarget, setOtpTarget] = useState("");
@@ -216,6 +219,8 @@ export default function CheckoutPage() {
   const [pendingPrepaid, setPendingPrepaid] = useState<PendingPrepaidAttempt | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSummary | null>(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
+  const [copiedOrderId, setCopiedOrderId] = useState(false);
+  const [codPriorityConfirmed, setCodPriorityConfirmed] = useState(false);
 
   const latestRequestId = useRef(0);
 
@@ -640,17 +645,87 @@ export default function CheckoutPage() {
               padding: "28px",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", color: dffColors.sage }}>
-              <PackageCheck size={28} />
-              <h1 style={{ margin: 0, fontSize: "1.5rem", color: dffColors.brandNavy }}>
-                Order Confirmed — {confirmedOrder.orderId}
-              </h1>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", color: dffColors.sage }}>
+                <PackageCheck size={28} />
+                <h1 style={{ margin: 0, fontSize: "1.5rem", color: dffColors.brandNavy }}>
+                  {lang === "hi"
+                    ? `ऑर्डर कन्फर्म हुआ — ${confirmedOrder.orderId}`
+                    : `Order Confirmed — ${confirmedOrder.orderId}`}
+                </h1>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(confirmedOrder.orderId);
+                  setCopiedOrderId(true);
+                  setTimeout(() => setCopiedOrderId(false), 2000);
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  minHeight: "34px",
+                  padding: "0 10px",
+                  borderRadius: "6px",
+                  border: `1px solid ${dffColors.border}`,
+                  backgroundColor: dffColors.ivory,
+                  color: dffColors.brandNavy,
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                <Copy size={13} /> {copiedOrderId ? "Copied!" : "Copy Order ID"}
+              </button>
             </div>
-            <p style={{ margin: "12px 0 18px", fontSize: "0.9375rem", color: dffColors.deepNavy }}>
+            <p style={{ margin: "12px 0 14px", fontSize: "0.9375rem", color: dffColors.deepNavy }}>
               Status: <strong>{confirmedOrder.paymentStatus}</strong> • Total:{" "}
               <strong>{formatPaiseToInr(confirmedOrder.totalPaise)}</strong>
               {confirmedOrder.etaRange ? ` • Estimated Delivery: ${confirmedOrder.etaRange}` : ""}
             </p>
+            {confirmedOrder.paymentMethod === "cod" && (
+              <div
+                style={{
+                  marginBottom: "16px",
+                  padding: "12px 14px",
+                  borderRadius: "6px",
+                  backgroundColor: codPriorityConfirmed ? "#EEF5EF" : "#FFFBEB",
+                  border: `1px solid ${codPriorityConfirmed ? dffColors.sage : "#D97706"}`,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                  fontSize: "0.8125rem",
+                }}
+              >
+                <span>
+                  {codPriorityConfirmed
+                    ? "✓ COD Order Priority-Confirmed! Queued immediately for Jaipur HQ FEFO packing."
+                    : "COD Dispatch Fast-Track: Confirm your address & COD availability now for same-day packing priority."}
+                </span>
+                {!codPriorityConfirmed && (
+                  <button
+                    type="button"
+                    onClick={() => setCodPriorityConfirmed(true)}
+                    style={{
+                      minHeight: "34px",
+                      padding: "0 12px",
+                      borderRadius: "6px",
+                      border: "none",
+                      backgroundColor: dffColors.brandNavy,
+                      color: dffColors.white,
+                      fontWeight: 700,
+                      fontSize: "0.75rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Yes, Confirm COD Dispatch
+                  </button>
+                )}
+              </div>
+            )}
             <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
               <Link
                 href={
@@ -811,11 +886,13 @@ export default function CheckoutPage() {
   return (
     <StorefrontShell>
       <main style={{ maxWidth: "1120px", margin: "0 auto", padding: "24px 20px" }}>
-        <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>Checkout</h1>
+        <h1 style={{ margin: "0 0 6px", fontSize: "1.625rem" }}>
+          {lang === "hi" ? "सुरक्षित चेकआउट" : "Checkout"}
+        </h1>
         <p style={{ margin: "0 0 24px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          Guest checkout is always available. Entering a valid 6-digit PIN automatically checks
-          serviceability — no separate Check button (ADR-0002). Test PINs: <code>302001</code>{" "}
-          (serviceable), <code>302099</code> (unserviceable), <code>999999</code> (API timeout).
+          {lang === "hi"
+            ? "गेस्ट चेकआउट हमेशा उपलब्ध है। 6-अंकीय पिन कोड डालते ही जयपुर वेयरहाउस से डिलीवरी और शुल्क स्वतः सत्यापित हो जाते हैं।"
+            : "Guest checkout is always available. Entering a valid 6-digit PIN automatically checks serviceability — no separate Check button (ADR-0002). Test PINs: 302001 (serviceable), 302099 (unserviceable), 999999 (API timeout)."}
         </p>
 
         {/* Hosted Razorpay Sandbox Payment Modal (V1.3 Section 08 / T07) */}

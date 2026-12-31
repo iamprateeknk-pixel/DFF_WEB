@@ -40,6 +40,7 @@ export interface StorefrontProduct {
   category: string;
   shortDescription: string;
   accentBg: string;
+  imageUrl?: string;
   disclosure: FoodDisclosure;
   variants: ProductVariant[];
 }

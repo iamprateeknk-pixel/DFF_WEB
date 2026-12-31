@@ -7,6 +7,7 @@ import { dffColors } from "@dff/design-tokens";
 import { formatPaiseToInr } from "@dff/validation";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { useCart } from "@/components/CartContext";
+import { useLanguage } from "@/components/LanguageContext";
 import { SYNTHETIC_PRODUCTS } from "@/lib/catalogue";
 import { computeFreeShippingProgress } from "@/lib/trust-helpers";
 
@@ -26,6 +27,7 @@ export default function CartPage() {
     toggleWishlist,
     isWishlisted,
   } = useCart();
+  const { lang } = useLanguage();
   const [couponInput, setCouponInput] = useState("");
 
   const inCartProductIds = new Set(cart.lines.map((l) => l.productId));
@@ -42,16 +44,20 @@ export default function CartPage() {
     <StorefrontShell>
       <main style={{ maxWidth: "1120px", margin: "0 auto", padding: "24px 20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
-          <h1 style={{ margin: 0, fontSize: "1.625rem" }}>Your Cart ({totals.itemCount})</h1>
+          <h1 style={{ margin: 0, fontSize: "1.625rem" }}>
+            {lang === "hi" ? `आपका कार्ट (${totals.itemCount})` : `Your Cart (${totals.itemCount})`}
+          </h1>
           {totals.grossWeightG > 0 && (
             <span style={{ fontSize: "0.8125rem", color: dffColors.mutedText }}>
-              Parcel Gross Weight: <strong>{totals.grossWeightG} g</strong>
+              {lang === "hi" ? "पार्सल कुल वज़न:" : "Parcel Gross Weight:"}{" "}
+              <strong>{totals.grossWeightG} g</strong>
             </span>
           )}
         </div>
         <p style={{ margin: "0 0 24px", fontSize: "0.875rem", color: dffColors.mutedText }}>
-          No PIN code required here. Delivery serviceability, ETA, and exact shipping fees verify
-          automatically at checkout (T01).
+          {lang === "hi"
+            ? "यहाँ पिन कोड की आवश्यकता नहीं है। चेकआउट पर डिलीवरी, ETA और सटीक शिपिंग शुल्क स्वतः सत्यापित होते हैं।"
+            : "No PIN code required here. Delivery serviceability, ETA, and exact shipping fees verify automatically at checkout (T01)."}
         </p>
 
         {cart.lines.length === 0 ? (
@@ -396,7 +402,7 @@ export default function CartPage() {
                   fontWeight: 700,
                 }}
               >
-                Proceed to Checkout
+                {lang === "hi" ? "चेकआउट पर आगे बढ़ें" : "Proceed to Checkout"}
               </Link>
               <p style={{ margin: "10px 0 0", fontSize: "0.75rem", color: dffColors.mutedText, textAlign: "center" }}>
                 Secured by Razorpay (GPay, PhonePe, Paytm, Cards) &amp; COD • 48-hr freshness replacement guarantee.

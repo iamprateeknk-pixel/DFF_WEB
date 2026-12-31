@@ -622,12 +622,62 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
     }
   };
 
+  const exportGstr1Csv = () => {
+    const rows = fin?.invoices ?? [];
+    const header = [
+      "Invoice_Number",
+      "Order_ID",
+      "Supply_Type",
+      "Grand_Total_INR",
+      "Net_Receivable_INR",
+      "Credit_Note_Adjustment_INR",
+    ].join(",");
+    const body = rows.map((inv) =>
+      [
+        inv.invoice_number,
+        inv.order_id,
+        inv.snapshot.supply_type,
+        (inv.snapshot.grand_total_paise / 100).toFixed(2),
+        (inv.net_receivable_paise / 100).toFixed(2),
+        (Math.max(0, inv.snapshot.grand_total_paise - inv.net_receivable_paise) / 100).toFixed(2),
+      ].join(","),
+    );
+    const csv = [header, ...body].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `DFF_GSTR1_Invoices_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setMsg(`Exported ${rows.length} immutable GST invoice(s) to GSTR-1 / Tally CSV.`);
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
-          <FileText size={18} color={dffColors.brandNavy} />
-          <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Immutable GST Invoices &amp; Bounded Credit Notes (T13)</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "8px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <FileText size={18} color={dffColors.brandNavy} />
+            <h2 style={{ margin: 0, fontSize: "1.125rem" }}>Immutable GST Invoices &amp; Bounded Credit Notes (T13)</h2>
+          </div>
+          <button
+            type="button"
+            onClick={exportGstr1Csv}
+            style={{
+              minHeight: "34px",
+              padding: "0 12px",
+              borderRadius: "6px",
+              border: `1px solid ${dffColors.brandNavy}`,
+              backgroundColor: dffColors.ivory,
+              color: dffColors.brandNavy,
+              fontSize: "0.78rem",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Export GSTR-1 / Tally CSV
+          </button>
         </div>
         {msg && <div style={{ marginBottom: "10px", fontSize: "0.8125rem", color: dffColors.deepNavy, fontWeight: 600 }}>{msg}</div>}
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
