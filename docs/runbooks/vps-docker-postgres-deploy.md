@@ -125,3 +125,62 @@ View live logs anytime:
 ```bash
 docker compose -f /opt/dff-web/infrastructure/docker/docker-compose.prod.yml --env-file /opt/dff-web/.env.prod logs -f commerce-api storefront caddy
 ```
+
+---
+
+## Option B: Already-Installed Host PostgreSQL + Host Nginx + Certbot
+
+Use this option if your VPS **already runs native PostgreSQL (`systemd`) and/or Host Nginx on ports 80/443** (so there are zero port conflicts).
+
+### B1. Create PostgreSQL User & Database on Host
+```bash
+sudo -u postgres psql <<'SQL'
+CREATE USER dff_prod WITH PASSWORD 'REPLACE_WITH_YOUR_POSTGRES_PASSWORD';
+CREATE DATABASE dff_commerce OWNER dff_prod;
+GRANT ALL PRIVILEGES ON DATABASE dff_commerce TO dff_prod;
+SQL
+```
+
+### B2. Allow Docker Bridge Subnet (`172.16.0.0/12`) to Reach Host PostgreSQL
+1. Edit PostgreSQL config (replace `16` with your installed PG version if different):
+   ```bash
+   sudo nano /etc/postgresql/16/main/postgresql.conf
+   # Set: listen_addresses = 'localhost,172.17.0.1'  (or '*' with ufw blocking public port 5432)
+   ```
+2. Allow Docker containers in `pg_hba.conf`:
+   ```bash
+   echo "host    dff_commerce    dff_prod    172.16.0.0/12    scram-sha-256" | sudo tee -a /etc/postgresql/16/main/pg_hba.conf
+   sudo systemctl restart postgresql
+   ```
+3. Make sure `ufw` NEVER exposes port `5432` publicly (`sudo ufw deny 5432/tcp` + `sudo ufw allow in on docker0 to any port 5432` or allow `172.16.0.0/12` to port `5432`).
+
+### B3. Deploy Docker App Containers (No Port 80/443/5432 Conflict)
+```bash
+cd /opt/dff-web
+chmod +x scripts/vps-deploy-host-pg.sh
+./scripts/vps-deploy-host-pg.sh
+```
+This binds strictly on localhost:
+- Storefront → `http://127.0.0.1:3000`
+- Commerce API → `http://127.0.0.1:9000`
+- Admin Portal → `http://127.0.0.1:8080`
+
+### B4. Wire Existing Host Nginx + Free Certbot SSL
+```bash
+sudo cp /opt/dff-web/infrastructure/docker/nginx.vps-host.conf /etc/nginx/sites-available/dff-commerce
+sudo sed -i 's/dryfruitfarm.in/YOUR_REAL_DOMAIN.com/g' /etc/nginx/sites-available/dff-commerce
+sudo ln -sf /etc/nginx/sites-available/dff-commerce /etc/nginx/sites-enabled/dff-commerce
+sudo nginx -t && sudo systemctl reload nginx
+
+# Issue & auto-renew free Let's Encrypt HTTPS certificates:
+sudo certbot --nginx -d YOUR_REAL_DOMAIN.com -d www.YOUR_REAL_DOMAIN.com -d api.YOUR_REAL_DOMAIN.com -d admin.YOUR_REAL_DOMAIN.com
+```
+
+### B5. Host PostgreSQL Daily Backup Cron
+```bash
+sudo mkdir -p /var/backups/dff-postgres && sudo chown postgres:postgres /var/backups/dff-postgres
+sudo -u postgres crontab -e
+# Add daily 2:00 AM IST backup:
+30 20 * * * pg_dump dff_commerce | gzip -9 > /var/backups/dff-postgres/dff_$(date +\%Y\%m\%d).sql.gz && find /var/backups/dff-postgres -mtime +14 -delete
+```
+

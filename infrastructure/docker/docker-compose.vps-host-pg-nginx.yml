@@ -1,0 +1,127 @@
+# =============================================================================
+# DFFCommerce OS — VPS Compose for ALREADY-INSTALLED Host PostgreSQL + Host Nginx
+# - Connects commerce-api container to VPS Host PostgreSQL via host.docker.internal:5432
+# - Binds Storefront (127.0.0.1:3000), API (127.0.0.1:9000), Admin (127.0.0.1:8080)
+#   strictly on localhost so your existing Host Nginx + Certbot handles ports 80/443.
+# Usage:
+#   ./scripts/vps-deploy-host-pg.sh
+# Validate:
+#   docker compose -f infrastructure/docker/docker-compose.vps-host-pg-nginx.yml --env-file .env.vps.example config --quiet
+# =============================================================================
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - dff_hostpg_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks:
+      - dff_internal
+
+  commerce-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      NODE_ENV: production
+      PORT: "9000"
+      TZ: UTC
+      # Uses explicit DATABASE_URL if set in .env.prod, else connects to Host PostgreSQL via host.docker.internal
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-dff_prod}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.prod}@host.docker.internal:5432/${POSTGRES_DB:-dff_commerce}}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.prod}
+      COOKIE_SECRET: ${COOKIE_SECRET:?Set COOKIE_SECRET in .env.prod}
+      TRACKING_TOKEN_SECRET: ${TRACKING_TOKEN_SECRET:?Set TRACKING_TOKEN_SECRET in .env.prod}
+      STORE_CORS: https://${STOREFRONT_DOMAIN:?Set STOREFRONT_DOMAIN in .env.prod}
+      ADMIN_CORS: https://${ADMIN_DOMAIN:?Set ADMIN_DOMAIN in .env.prod}
+      # Razorpay Payment Gateway
+      RAZORPAY_MODE: ${RAZORPAY_MODE:-test}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      # Multi-Courier APIs (Shiprocket, Shipmozo, Delhivery, Blue Dart)
+      SHIPROCKET_DEFAULT_PICKUP_PIN: ${SHIPROCKET_DEFAULT_PICKUP_PIN:-302001}
+      SHIPROCKET_EMAIL: ${SHIPROCKET_EMAIL:-}
+      SHIPROCKET_PASSWORD: ${SHIPROCKET_PASSWORD:-}
+      SHIPROCKET_WEBHOOK_TOKEN: ${SHIPROCKET_WEBHOOK_TOKEN:-}
+      SHIPMOZO_PUBLIC_KEY: ${SHIPMOZO_PUBLIC_KEY:-}
+      SHIPMOZO_PRIVATE_KEY: ${SHIPMOZO_PRIVATE_KEY:-}
+      SHIPMOZO_WEBHOOK_TOKEN: ${SHIPMOZO_WEBHOOK_TOKEN:-}
+      DELHIVERY_API_TOKEN: ${DELHIVERY_API_TOKEN:-}
+      DELHIVERY_PICKUP_LOCATION: ${DELHIVERY_PICKUP_LOCATION:-DFF_JAIPUR_HQ}
+      DELHIVERY_WEBHOOK_TOKEN: ${DELHIVERY_WEBHOOK_TOKEN:-}
+      BLUEDART_LOGIN_ID: ${BLUEDART_LOGIN_ID:-}
+      BLUEDART_LICENCE_KEY: ${BLUEDART_LICENCE_KEY:-}
+      BLUEDART_CUSTOMER_CODE: ${BLUEDART_CUSTOMER_CODE:-}
+      BLUEDART_JWT_TOKEN: ${BLUEDART_JWT_TOKEN:-}
+      BLUEDART_WEBHOOK_TOKEN: ${BLUEDART_WEBHOOK_TOKEN:-}
+      # Notifications & ERP Boundary
+      MSG91_AUTH_KEY: ${MSG91_AUTH_KEY:-}
+      AISENSY_API_KEY: ${AISENSY_API_KEY:-}
+      LOGIC_ERP_SYNC_ENABLED: ${LOGIC_ERP_SYNC_ENABLED:-false}
+      LOGIC_ERP_API_KEY: ${LOGIC_ERP_API_KEY:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+  storefront:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.storefront
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?Set API_DOMAIN in .env.prod}
+        STOREFRONT_URL: https://${STOREFRONT_DOMAIN:?Set STOREFRONT_DOMAIN in .env.prod}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: https://${API_DOMAIN:?Set API_DOMAIN in .env.prod}
+      STOREFRONT_URL: https://${STOREFRONT_DOMAIN:?Set STOREFRONT_DOMAIN in .env.prod}
+    depends_on:
+      commerce-api:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+  admin:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.admin
+      args:
+        VITE_API_URL: https://${API_DOMAIN:?Set API_DOMAIN in .env.prod}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      commerce-api:
+        condition: service_healthy
+    networks:
+      - dff_internal
+
+volumes:
+  dff_hostpg_redis:
+
+networks:
+  dff_internal:
+    driver: bridge
