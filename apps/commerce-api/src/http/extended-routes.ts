@@ -1081,6 +1081,12 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
             : refundMethod === "upi" || refundMethod === "bank"
               ? { refund_reference: `UTR${resolved.return_id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}` }
               : {}),
+          ...(typeof body.channel_credit_note_number === "string" && body.channel_credit_note_number.trim()
+            ? { channel_credit_note_number: body.channel_credit_note_number.trim() }
+            : {}),
+          ...(typeof body.channel_credit_note_date === "string" && body.channel_credit_note_date.trim()
+            ? { channel_credit_note_date: body.channel_credit_note_date.trim() }
+            : {}),
           lines: [
             {
               line_id: String(body.line_id ?? "L1"),
@@ -2669,6 +2675,13 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
           ? {
               channel,
               channel_order_id: String(body.channel_order_id ?? orderId),
+              ...(typeof body.channel_invoice_number === "string" && body.channel_invoice_number.trim()
+                ? { channel_invoice_number: body.channel_invoice_number.trim() }
+                : {}),
+              ...(typeof body.channel_invoice_date === "string" && body.channel_invoice_date.trim()
+                ? { channel_invoice_date: body.channel_invoice_date.trim() }
+                : {}),
+              ...(body.channel_self_ship === true ? { channel_self_ship: true } : {}),
             }
           : {
               payment_method: payMethod,
@@ -2766,6 +2779,12 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         parcel_id: parcelId,
         condition: body.condition === "damaged" ? "damaged" : "good",
         reason: String(body.reason ?? "RTO / Undelivered parcel returned"),
+        ...(typeof body.channel_credit_note_number === "string" && body.channel_credit_note_number.trim()
+          ? { channel_credit_note_number: body.channel_credit_note_number.trim() }
+          : {}),
+        ...(typeof body.channel_credit_note_date === "string" && body.channel_credit_note_date.trim()
+          ? { channel_credit_note_date: body.channel_credit_note_date.trim() }
+          : {}),
       });
       deps.audit?.record({
         actor_id: principal.id,
@@ -2786,7 +2805,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
     }
   }
 
-  // Marketplace Order -> Invexa One Ship Call (Section 5: channel + channel_order_id, no payment_method/points!)
+  // Marketplace Order / Quick-Commerce B2B PO -> Invexa One Ship Call (Guide v3 Sections 5 & 8)
   const mpBillInvexaMatch = /^\/v1\/admin\/marketplaces\/orders\/([^/]+)\/bill-invexa$/.exec(path);
   if (mpBillInvexaMatch && method === "POST" && deps.marketplaceHub && deps.invexaBilling) {
     const principal = requireAnyStaff(["finance.reconcile", "marketplaces.manage", "orders.fulfill"]);
@@ -2802,36 +2821,87 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       err(
         422,
         "CHANNEL_SERIES_REQUIRED",
-        `Channel '${mpOrder.channel_name}' needs its own Invexa One invoice series before billing (Guide v2 Section 5).`,
+        `Channel '${mpOrder.channel_name}' needs its own Invexa One invoice series before billing (Guide v3 Section 5).`,
         false,
       );
       return true;
     }
+    const body = await readJsonBody(req);
+    const rawPart = body.delivery_part;
+    const deliveryPart =
+      rawPart !== undefined && rawPart !== null && String(rawPart).trim() !== ""
+        ? Math.max(1, Math.floor(Number(rawPart)))
+        : null;
+    const isQcomPo = invexaCh === "blinkit" || invexaCh === "zepto";
+    const parcelId = deliveryPart ? `P${deliveryPart}` : "P1";
+    const channelOrderId =
+      isQcomPo && deliveryPart
+        ? `${mpOrder.external_order_id}-${deliveryPart}`
+        : mpOrder.external_order_id;
+    const channelSelfShip = invexaCh === "flipkart" && body.channel_self_ship === true;
+    const channelInvoiceNumber =
+      typeof body.channel_invoice_number === "string" && body.channel_invoice_number.trim()
+        ? body.channel_invoice_number.trim()
+        : undefined;
+    const channelInvoiceDate =
+      typeof body.channel_invoice_date === "string" && body.channel_invoice_date.trim()
+        ? body.channel_invoice_date.trim()
+        : undefined;
+    const buyerName =
+      typeof body.buyer_name === "string" && body.buyer_name.trim()
+        ? body.buyer_name.trim()
+        : mpOrder.buyer_name;
+    const buyerGstin =
+      typeof body.buyer_gstin === "string" && body.buyer_gstin.trim()
+        ? body.buyer_gstin.trim().toUpperCase()
+        : mpOrder.buyer_gstin;
+
     const safeOrderId = `MP-${mpOrder.id.replace(/[^A-Za-z0-9]/g, "").slice(0, 12).toUpperCase()}`;
     const pinMatch = /\b([1-9][0-9]{5})\b/.exec(`${mpOrder.shipping_address_line} ${mpOrder.dark_store_or_city}`);
-    const shipRes = await deps.invexaBilling.billShipment({
-      order_id: safeOrderId,
-      parcel_id: "P1",
-      channel: invexaCh,
-      channel_order_id: mpOrder.external_order_id,
-      ordered_at: mpOrder.created_at,
-      customer: {
-        name: mpOrder.buyer_name,
-        line1: mpOrder.shipping_address_line,
-        city: mpOrder.dark_store_or_city,
-        state: mpOrder.buyer_state_code,
-        pincode: pinMatch?.[1] ?? "302001",
-        ...(mpOrder.buyer_gstin ? { gstin: mpOrder.buyer_gstin } : {}),
-      },
-      ...(mpOrder.courier_name ? { carrier: mpOrder.courier_name } : {}),
-      ...(mpOrder.awb_number ? { awb: mpOrder.awb_number } : {}),
-      lines: mpOrder.items.map((it, idx) => ({
-        line_id: `L${idx + 1}`,
+    const usedLineIds = new Set<string>();
+    const lines = mpOrder.items.map((it, idx) => {
+      // Guide v3 Page 5: For Flipkart send its order item id as line_id for payout report reconciliation
+      let candidate =
+        invexaCh === "flipkart" && it.external_listing_id
+          ? it.external_listing_id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 36)
+          : `L${idx + 1}`;
+      if (!candidate || usedLineIds.has(candidate)) {
+        candidate = `${candidate || "L"}_${idx + 1}`.slice(0, 40);
+      }
+      usedLineIds.add(candidate);
+      return {
+        line_id: candidate,
         sku: it.internal_sku,
         qty: it.quantity,
         unit_price_paise: it.unit_price_paise,
         allocated_discount_paise: 0,
-      })),
+      };
+    });
+
+    const shipRes = await deps.invexaBilling.billShipment({
+      order_id: safeOrderId,
+      parcel_id: parcelId,
+      channel: invexaCh,
+      channel_order_id: channelOrderId,
+      ...(channelSelfShip ? { channel_self_ship: true } : {}),
+      ...(!channelSelfShip && channelInvoiceNumber
+        ? { channel_invoice_number: channelInvoiceNumber }
+        : {}),
+      ...(!channelSelfShip && channelInvoiceDate
+        ? { channel_invoice_date: channelInvoiceDate }
+        : {}),
+      ordered_at: mpOrder.created_at,
+      customer: {
+        name: buyerName,
+        line1: mpOrder.shipping_address_line,
+        city: mpOrder.dark_store_or_city,
+        state: mpOrder.buyer_state_code,
+        pincode: pinMatch?.[1] ?? "302001",
+        ...(buyerGstin ? { gstin: buyerGstin } : {}),
+      },
+      ...(mpOrder.courier_name ? { carrier: mpOrder.courier_name } : {}),
+      ...(mpOrder.awb_number ? { awb: mpOrder.awb_number } : {}),
+      lines,
       grand_total_paise: mpOrder.gross_amount_paise,
     });
     deps.audit?.record({
@@ -2839,10 +2909,12 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       actor_realm: "staff",
       action: "invexa.marketplace.ship",
       resource_type: "marketplace_order",
-      resource_id: mpOrder.external_order_id,
+      resource_id: channelOrderId,
       after: {
         ok: shipRes.ok,
         channel: invexaCh,
+        parcel_id: parcelId,
+        channel_self_ship: channelSelfShip,
         invoice_number: shipRes.record.external_number,
         error: shipRes.error?.code ?? null,
       },

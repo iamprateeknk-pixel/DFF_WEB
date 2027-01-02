@@ -1,9 +1,14 @@
 /**
  * Invexa One Billing & Unified Loyalty Integration Contracts
- * Strictly adheres to: Website_to_Invexa_One_Billing_Developer_Guide_v2.pdf
+ * Strictly adheres to: Website_to_Invexa_One_Billing_Developer_Guide_v3.pdf
  * - Money in integer paise, GST in basis points, UTC timestamps, snake_case fields
  * - All 10 POST calls: check, shipments, delivered, returns, undelivered, bills,
  *   points/balance, points/hold, points/confirm, points/release
+ * - Guide v3 additions:
+ *   - [LATER] Step 2 Amazon & Flipkart self-numbered invoices (channel_invoice_number/date)
+ *   - [LATER] Step 2 Flipkart channel_self_ship (FLK series when DFF delivers)
+ *   - [LATER] Step 2 optional Amazon & Flipkart marketplace credit note number/date
+ *   - Blinkit & Zepto B2B Purchase Order billing to company name + GSTIN (with -1/-2 splits)
  */
 
 export type InvexaCallName =
@@ -91,10 +96,10 @@ export interface InvexaShipmentCustomer {
 }
 
 export interface InvexaShipmentLine {
-  line_id: string; // <=40 [A-Za-z0-9_-]
+  line_id: string; // <=40 [A-Za-z0-9_-]; for Flipkart, send its order item id for payout reconciliation
   sku: string;
   qty: number;
-  unit_price_paise: number; // Per pack, GST included, before discount
+  unit_price_paise: number; // Per pack, GST included, before discount (for Blinkit/Zepto: PO price with GST)
   allocated_discount_paise?: number; // Whole-line coupon/offer discount (NEVER reward points!)
   gst_rate_bps?: number; // Optional verification against Invexa One item master
 }
@@ -104,7 +109,10 @@ export interface InvexaShipmentsRequest {
   parcel_id: string;
   ordered_at: string; // UTC ISO
   channel?: InvexaChannel;
-  channel_order_id?: string;
+  channel_order_id?: string; // Marketplace order ID or Blinkit/Zepto PO number (with -1/-2 suffix for partial PO deliveries)
+  channel_invoice_number?: string; // [LATER] Amazon & non-self-ship Flipkart invoice # (<=16 chars, [A-Za-z0-9/-])
+  channel_invoice_date?: string; // [LATER] YYYY-MM-DD, within last 60 days and not future
+  channel_self_ship?: boolean; // [LATER] Flipkart ONLY: true when DFF delivers itself (Invexa issues FLK series)
   payment_method?: "prepaid" | "cod"; // Omitted for marketplace orders
   payment_id?: string; // Razorpay pay_... for prepaid website orders
   customer: InvexaShipmentCustomer;
@@ -190,6 +198,8 @@ export interface InvexaReturnsRequest {
   reason: string;
   refund_method: InvexaRefundMethod;
   refund_reference?: string;
+  channel_credit_note_number?: string; // [LATER] Optional Amazon/Flipkart marketplace credit note # (<=16 chars)
+  channel_credit_note_date?: string; // [LATER] Optional YYYY-MM-DD (within last 60 days, not future)
   lines: InvexaReturnLine[];
 }
 
@@ -217,6 +227,8 @@ export interface InvexaUndeliveredRequest {
   parcel_id: string;
   condition: InvexaReturnCondition;
   reason: string;
+  channel_credit_note_number?: string; // [LATER] Optional Amazon/Flipkart marketplace credit note # (<=16 chars)
+  channel_credit_note_date?: string; // [LATER] Optional YYYY-MM-DD (within last 60 days, not future)
 }
 
 export type InvexaUndeliveredResponse = Omit<InvexaReturnsResponse, "return_id">;
@@ -292,6 +304,11 @@ export interface InvexaParcelBillingRecord {
   parcel_id: string;
   channel: InvexaChannel;
   channel_order_id: string | null;
+  channel_invoice_number: string | null;
+  channel_invoice_date: string | null;
+  channel_self_ship: boolean;
+  buyer_name: string | null;
+  buyer_gstin: string | null;
   issued_by: "invexa" | "website";
   billing_status: ParcelBillingStatus;
   external_number: string | null;
@@ -329,6 +346,8 @@ export interface InvexaReturnBillingRecord {
   status: "pending" | "credited" | "needs_attention";
   credit_note_number: string | null;
   credit_note_date: string | null;
+  channel_credit_note_number: string | null;
+  channel_credit_note_date: string | null;
   invoice_number: string | null;
   external_url: string | null;
   taxable_paise: number;

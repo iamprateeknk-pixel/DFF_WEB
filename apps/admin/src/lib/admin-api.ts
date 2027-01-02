@@ -57,12 +57,18 @@ export async function adminFetch<T>(
         ...(init?.headers ?? {}),
       },
     });
-    const body = (await res.json().catch(() => ({}))) as T & { message?: string; code?: string };
+    const body = (await res.json().catch(() => ({}))) as T & {
+      message?: string;
+      code?: string;
+      error?: { code?: string; message?: string };
+    };
     if (!res.ok) {
+      const errCode = body.error?.code ?? body.code;
+      const errMsg = body.error?.message ?? body.message;
       return {
         ok: false,
         status: res.status,
-        message: body.message ?? body.code ?? `HTTP ${res.status}`,
+        message: errMsg ? (errCode ? `[${errCode}] ${errMsg}` : errMsg) : (errCode ?? `HTTP ${res.status}`),
       };
     }
     return { ok: true, data: body };

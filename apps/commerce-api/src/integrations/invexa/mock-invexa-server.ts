@@ -30,10 +30,10 @@ import type {
 } from "./types.js";
 
 /**
- * Contract-Accurate Mock Invexa One Billing & Loyalty Engine (Developer Guide v2)
- * Implements EVERY rule, channel series, error code, idempotency check, and point hold rule
- * from Sections 3–10 so DFFCommerce OS can be developed & fully verified against all 19 tests
- * before Prateek issues the live Invexa One test company key.
+ * Contract-Accurate Mock Invexa One Billing & Loyalty Engine (Developer Guide v3)
+ * Implements EVERY rule, channel series, error code, idempotency check, market-bill validation,
+ * Blinkit/Zepto B2B PO billing, and point hold rule from Sections 3–10 so DFFCommerce OS can be
+ * developed & fully verified against all 22 tests before Prateek issues the live Invexa One key.
  */
 
 export interface MockInvexaItem {
@@ -49,6 +49,11 @@ interface StoredShipment {
   request: InvexaShipmentsRequest;
   channel: InvexaChannel;
   channelOrderId: string | null;
+  channelInvoiceNumber: string | null;
+  channelInvoiceDate: string | null;
+  channelSelfShip: boolean;
+  buyerName: string | null;
+  buyerGstin: string | null;
   invoiceNumber: string;
   invoiceDate: string;
   documentUrl: string;
@@ -133,6 +138,27 @@ const ID_REGEX = /^[A-Za-z0-9._-]+$/;
 const LINE_ID_REGEX = /^[A-Za-z0-9_-]+$/;
 const AWB_REGEX = /^[A-Za-z0-9-]{6,30}$/;
 const CHANNEL_ORDER_REGEX = /^[A-Za-z0-9._/-]{1,60}$/;
+const MARKET_BILL_NUM_REGEX = /^[A-Za-z0-9/-]{1,16}$/;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateMarketBillDate(dateStr: string, nowMs: number): { ok: boolean; reason?: string } {
+  if (!ISO_DATE_REGEX.test(dateStr)) {
+    return { ok: false, reason: "Date must be in YYYY-MM-DD format." };
+  }
+  const parsed = new Date(`${dateStr}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dateStr) {
+    return { ok: false, reason: `Invalid calendar date '${dateStr}'.` };
+  }
+  const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+  const minUtc = new Date(nowMs - 60 * 86_400_000).toISOString().slice(0, 10);
+  if (dateStr > todayUtc) {
+    return { ok: false, reason: `Date '${dateStr}' cannot be after today (${todayUtc}).` };
+  }
+  if (dateStr < minUtc) {
+    return { ok: false, reason: `Date '${dateStr}' must be within the last 60 days (>= ${minUtc}).` };
+  }
+  return { ok: true };
+}
 
 function stableHash(obj: unknown): string {
   return createHash("sha256").update(JSON.stringify(obj)).digest("hex");
@@ -159,6 +185,8 @@ export class InvexaOneMockServer {
   private readonly items = new Map<string, MockInvexaItem>();
   private readonly shipments = new Map<string, StoredShipment>(); // `${order_id}::${parcel_id}`
   private readonly channelOrders = new Map<string, string>(); // `${channel}::${channel_order_id}` -> shipmentKey
+  private readonly usedMarketInvoices = new Map<string, string>(); // `${channel}::${number.toUpperCase()}` -> shipmentKey
+  private readonly usedMarketCreditNotes = new Map<string, string>(); // `${channel}::${number.toUpperCase()}` -> refKey
   private readonly returns = new Map<string, StoredReturn>(); // return_id
   private readonly invoiceSeq = new Map<string, number>();
   private readonly cnSeq = new Map<string, number>();
@@ -231,6 +259,105 @@ export class InvexaOneMockServer {
 
   getDamagedStock(sku: string): number {
     return this.damagedQuarantineStock.get(sku.toUpperCase()) ?? 0;
+  }
+
+  /** Test inspection helper (e.g. Test #22 Blinkit B2B PO buyer name & GSTIN verification). */
+  getStoredShipment(orderId: string, parcelId: string) {
+    const sh = this.shipments.get(`${orderId}::${parcelId}`);
+    if (!sh) return null;
+    return {
+      orderId,
+      parcelId,
+      channel: sh.channel,
+      channelOrderId: sh.channelOrderId,
+      channelInvoiceNumber: sh.channelInvoiceNumber,
+      channelInvoiceDate: sh.channelInvoiceDate,
+      channelSelfShip: sh.channelSelfShip,
+      buyerName: sh.buyerName,
+      buyerGstin: sh.buyerGstin,
+      invoiceNumber: sh.invoiceNumber,
+      invoiceDate: sh.invoiceDate,
+      status: sh.status,
+      bills: structuredClone(sh.bills),
+    };
+  }
+
+  private validateMarketCreditNote(
+    channel: InvexaChannel,
+    rawNum: string | undefined,
+    rawDate: string | undefined,
+    nowMs: number,
+  ):
+    | { ok: true; cnNumber: string | null; cnDate: string | null }
+    | { ok: false; res: { status: number; body: InvexaErrorBody } } {
+    const num = rawNum?.trim() || "";
+    const dt = rawDate?.trim() || "";
+    if (!num && !dt) {
+      return { ok: true, cnNumber: null, cnDate: null };
+    }
+    if (channel !== "amazon" && channel !== "flipkart") {
+      return {
+        ok: false,
+        res: this.err(
+          422,
+          "bad_payload",
+          "channel_credit_note_number and channel_credit_note_date are only allowed for amazon and flipkart.",
+          false,
+          [{ field: "channel_credit_note_number", code: "bad_market_bill", message: "Only allowed for amazon/flipkart." }],
+        ),
+      };
+    }
+    if (!num || !dt) {
+      return {
+        ok: false,
+        res: this.err(
+          422,
+          "bad_market_bill",
+          "Both channel_credit_note_number and channel_credit_note_date must be sent together.",
+          false,
+          [
+            {
+              field: !num ? "channel_credit_note_number" : "channel_credit_note_date",
+              code: "market_bill_needed",
+              message: "Provide both marketplace credit note number and date, or omit both.",
+            },
+          ],
+        ),
+      };
+    }
+    if (!MARKET_BILL_NUM_REGEX.test(num)) {
+      return {
+        ok: false,
+        res: this.err(
+          422,
+          "bad_market_bill",
+          `Invalid channel_credit_note_number '${num}'. Max 16 chars, only letters, digits, '-' or '/'.`,
+          false,
+          [{ field: "channel_credit_note_number", code: "bad_market_bill", message: "Must match ^[A-Za-z0-9/-]{1,16}$." }],
+        ),
+      };
+    }
+    const dtCheck = validateMarketBillDate(dt, nowMs);
+    if (!dtCheck.ok) {
+      return {
+        ok: false,
+        res: this.err(422, "bad_market_bill", `Invalid channel_credit_note_date: ${dtCheck.reason}`, false, [
+          { field: "channel_credit_note_date", code: "bad_market_bill", message: dtCheck.reason! },
+        ]),
+      };
+    }
+    const uniqKey = `${channel}::${num.toUpperCase()}`;
+    if (this.usedMarketCreditNotes.has(uniqKey)) {
+      return {
+        ok: false,
+        res: this.err(
+          409,
+          "market_bill_used",
+          `Marketplace credit note number '${num}' on ${channel} is already used on another credit note.`,
+        ),
+      };
+    }
+    return { ok: true, cnNumber: num, cnDate: dt };
   }
 
   /** Test helper for Section 10 Test #19: Staff records undelivered directly inside Invexa One! */
@@ -490,7 +617,83 @@ export class InvexaOneMockServer {
       }
     }
 
-    // Validate customer state, pincode, GSTIN, AWB
+    // Guide v3 [LATER]: Amazon & Flipkart self-numbered invoices + Flipkart channel_self_ship
+    if (req.channel_self_ship === true && channel !== "flipkart") {
+      return this.err(422, "bad_payload", "channel_self_ship is only allowed for flipkart orders.", false, [
+        { field: "channel_self_ship", code: "bad_payload", message: "Only flipkart supports channel_self_ship." },
+      ]);
+    }
+    const isSelfShipFlipkart = channel === "flipkart" && req.channel_self_ship === true;
+    const needsMarketInvoice = channel === "amazon" || (channel === "flipkart" && !isSelfShipFlipkart);
+    const rawMarketInvNum = req.channel_invoice_number?.trim() || "";
+    const rawMarketInvDate = req.channel_invoice_date?.trim() || "";
+
+    if (!needsMarketInvoice) {
+      if (rawMarketInvNum || rawMarketInvDate) {
+        return this.err(
+          422,
+          "bad_payload",
+          "channel_invoice_number and channel_invoice_date are only allowed for amazon and non-self-ship flipkart orders.",
+          false,
+          [
+            {
+              field: rawMarketInvNum ? "channel_invoice_number" : "channel_invoice_date",
+              code: "bad_market_bill",
+              message: "Leave marketplace invoice fields out for this channel.",
+            },
+          ],
+        );
+      }
+    } else {
+      if (!rawMarketInvNum || !rawMarketInvDate) {
+        const missingFields: InvexaErrorBody["fieldErrors"] = [];
+        if (!rawMarketInvNum) {
+          missingFields.push({
+            field: "channel_invoice_number",
+            code: "market_bill_needed",
+            message: `${channel} shipments require channel_invoice_number (unless flipkart channel_self_ship=true).`,
+          });
+        }
+        if (!rawMarketInvDate) {
+          missingFields.push({
+            field: "channel_invoice_date",
+            code: "market_bill_needed",
+            message: `${channel} shipments require channel_invoice_date (YYYY-MM-DD).`,
+          });
+        }
+        return this.err(
+          422,
+          "bad_payload",
+          `Marketplace invoice number and date are required for ${channel} shipments.`,
+          false,
+          missingFields,
+        );
+      }
+      if (!MARKET_BILL_NUM_REGEX.test(rawMarketInvNum)) {
+        return this.err(
+          422,
+          "bad_market_bill",
+          `Invalid channel_invoice_number '${rawMarketInvNum}'. Max 16 chars, only letters, digits, '-' or '/'.`,
+          false,
+          [{ field: "channel_invoice_number", code: "bad_market_bill", message: "Must match ^[A-Za-z0-9/-]{1,16}$." }],
+        );
+      }
+      const dtCheck = validateMarketBillDate(rawMarketInvDate, nowMs);
+      if (!dtCheck.ok) {
+        return this.err(422, "bad_market_bill", `Invalid channel_invoice_date: ${dtCheck.reason}`, false, [
+          { field: "channel_invoice_date", code: "bad_market_bill", message: dtCheck.reason! },
+        ]);
+      }
+      if (this.usedMarketInvoices.has(`${channel}::${rawMarketInvNum.toUpperCase()}`)) {
+        return this.err(
+          409,
+          "market_bill_used",
+          `Marketplace invoice number '${rawMarketInvNum}' on ${channel} is already used on another bill.`,
+        );
+      }
+    }
+
+    // Validate customer state, pincode, GSTIN, B2B PO buyer, AWB
     const buyerStateCode = normalizeStateCode(req.customer?.state ?? "");
     if (!buyerStateCode) {
       return this.err(422, "unknown_state", `Unknown Indian delivery state '${req.customer?.state ?? ""}'.`, false, [
@@ -502,10 +705,32 @@ export class InvexaOneMockServer {
         { field: "customer.pincode", code: "bad_payload", message: "Must be a 6-digit PIN." },
       ]);
     }
-    if (req.customer?.gstin && !GSTIN_REGEX.test(req.customer.gstin.trim().toUpperCase())) {
-      return this.err(422, "bad_gstin", `Invalid buyer GSTIN '${req.customer.gstin}'.`, false, [
+    const normalizedGstin = req.customer?.gstin?.trim().toUpperCase() || null;
+    if (normalizedGstin && !GSTIN_REGEX.test(normalizedGstin)) {
+      return this.err(422, "bad_gstin", `Invalid buyer GSTIN '${req.customer?.gstin}'.`, false, [
         { field: "customer.gstin", code: "bad_gstin", message: "Must be a valid 15-character Indian GSTIN." },
       ]);
+    }
+    // Guide v3: Blinkit & Zepto buy by B2B Purchase Order -> bill to the company named on the PO with its GSTIN
+    if (channel === "blinkit" || channel === "zepto") {
+      if (!req.customer?.name?.trim()) {
+        return this.err(
+          422,
+          "bad_payload",
+          `B2B PO shipments for ${channel} require customer.name set to the buyer company named on the PO.`,
+          false,
+          [{ field: "customer.name", code: "bad_payload", message: "Company name from PO is required." }],
+        );
+      }
+      if (!normalizedGstin) {
+        return this.err(
+          422,
+          "bad_gstin",
+          `B2B PO shipments for ${channel} require customer.gstin (15-char GSTIN of the company named on the PO).`,
+          false,
+          [{ field: "customer.gstin", code: "bad_gstin", message: "Buyer company GSTIN is required for Blinkit/Zepto POs." }],
+        );
+      }
     }
     if (!isMarketplace) {
       if (!req.payment_method || (req.payment_method !== "prepaid" && req.payment_method !== "cod")) {
@@ -649,8 +874,8 @@ export class InvexaOneMockServer {
       memberBalance = acc.balance;
     }
 
-    const invoiceNumber = this.nextInvoiceNumber(channel);
-    const invoiceDate = new Date(nowMs).toISOString().slice(0, 10);
+    const invoiceNumber = needsMarketInvoice ? rawMarketInvNum : this.nextInvoiceNumber(channel);
+    const invoiceDate = needsMarketInvoice ? rawMarketInvDate : new Date(nowMs).toISOString().slice(0, 10);
     const docUrl = `https://invexaretail.com/docs/mock/${encodeURIComponent(invoiceNumber.replaceAll("/", "-"))}`;
 
     const invBill: InvexaBillDocument = {
@@ -670,6 +895,11 @@ export class InvexaOneMockServer {
       request: structuredClone(req),
       channel,
       channelOrderId,
+      channelInvoiceNumber: needsMarketInvoice ? rawMarketInvNum : null,
+      channelInvoiceDate: needsMarketInvoice ? rawMarketInvDate : null,
+      channelSelfShip: isSelfShipFlipkart,
+      buyerName: req.customer?.name?.trim() || null,
+      buyerGstin: normalizedGstin,
       invoiceNumber,
       invoiceDate,
       documentUrl: docUrl,
@@ -692,6 +922,9 @@ export class InvexaOneMockServer {
     this.shipments.set(shipmentKey, stored);
     if (isMarketplace && channelOrderId) {
       this.channelOrders.set(`${channel}::${channelOrderId}`, shipmentKey);
+    }
+    if (needsMarketInvoice && rawMarketInvNum) {
+      this.usedMarketInvoices.set(`${channel}::${rawMarketInvNum.toUpperCase()}`, shipmentKey);
     }
 
     return {
@@ -796,6 +1029,16 @@ export class InvexaOneMockServer {
       return this.err(422, "bad_payload", "UTR refund_reference (6–40 alphanumeric chars) required for upi/bank.");
     }
 
+    const marketCn = this.validateMarketCreditNote(
+      sh.channel,
+      req.channel_credit_note_number,
+      req.channel_credit_note_date,
+      nowMs,
+    );
+    if (!marketCn.ok) {
+      return marketCn.res;
+    }
+
     const isIntra = normalizeStateCode(sh.request.customer.state) === this.sellerStateCode;
     let totalReturnPaise = 0;
     let totalTaxable = 0;
@@ -857,8 +1100,11 @@ export class InvexaOneMockServer {
         ? 0
         : Math.max(0, totalReturnPaise - pointsReturned * this.pointValuePaise);
 
-    const cnNumber = this.nextCreditNoteNumber(sh.channel);
-    const cnDate = new Date(nowMs).toISOString().slice(0, 10);
+    const cnNumber = marketCn.cnNumber ?? this.nextCreditNoteNumber(sh.channel);
+    const cnDate = marketCn.cnDate ?? new Date(nowMs).toISOString().slice(0, 10);
+    if (marketCn.cnNumber) {
+      this.usedMarketCreditNotes.set(`${sh.channel}::${marketCn.cnNumber.toUpperCase()}`, `ret::${req.return_id}`);
+    }
     const cnUrl = `https://invexaretail.com/docs/mock/${encodeURIComponent(cnNumber.replaceAll("/", "-"))}`;
 
     sh.bills.push({
@@ -900,6 +1146,7 @@ export class InvexaOneMockServer {
     condition: "good" | "damaged",
     _reason: string,
     nowMs: number = Date.now(),
+    marketCnOverride?: { cnNumber: string | null; cnDate: string | null },
   ): InvexaUndeliveredResponse {
     for (const line of sh.request.lines) {
       const item = this.items.get(line.sku.toUpperCase());
@@ -921,8 +1168,14 @@ export class InvexaOneMockServer {
       pointsBalance = acc.balance;
     }
 
-    const cnNumber = this.nextCreditNoteNumber(sh.channel);
-    const cnDate = new Date(nowMs).toISOString().slice(0, 10);
+    const cnNumber = marketCnOverride?.cnNumber ?? this.nextCreditNoteNumber(sh.channel);
+    const cnDate = marketCnOverride?.cnDate ?? new Date(nowMs).toISOString().slice(0, 10);
+    if (marketCnOverride?.cnNumber) {
+      this.usedMarketCreditNotes.set(
+        `${sh.channel}::${marketCnOverride.cnNumber.toUpperCase()}`,
+        `rto::${sh.request.order_id}::${sh.request.parcel_id}`,
+      );
+    }
     const cnUrl = `https://invexaretail.com/docs/mock/${encodeURIComponent(cnNumber.replaceAll("/", "-"))}`;
 
     sh.status = "undelivered";
@@ -1001,7 +1254,20 @@ export class InvexaOneMockServer {
       };
     }
 
-    const resp = this.creditFullShipment(sh, req.condition, req.reason, nowMs);
+    const marketCn = this.validateMarketCreditNote(
+      sh.channel,
+      req.channel_credit_note_number,
+      req.channel_credit_note_date,
+      nowMs,
+    );
+    if (!marketCn.ok) {
+      return marketCn.res;
+    }
+
+    const resp = this.creditFullShipment(sh, req.condition, req.reason, nowMs, {
+      cnNumber: marketCn.cnNumber,
+      cnDate: marketCn.cnDate,
+    });
     return { status: 200, body: resp };
   }
 

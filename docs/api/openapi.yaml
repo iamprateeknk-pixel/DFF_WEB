@@ -978,13 +978,13 @@ paths:
         "200": { description: Released points returned to customer balance }
   /v1/admin/invexa/status:
     get:
-      summary: Read Invexa One billing mode (live/mock/disabled), per-channel toggles, parcel & return billing records
+      summary: Read Invexa One Guide v3 billing mode (live/mock/disabled), Step 1 & Step 2 [LATER] channel toggles, parcel & return billing records
       security: [{ staffSession: [] }]
       responses:
         "200": { description: Invexa One billing control status }
   /v1/admin/invexa/config:
     patch:
-      summary: Toggle INVEXA_BILLING_ENABLED (separate from stock sync) and per-channel Invexa billing switches
+      summary: Toggle INVEXA_BILLING_ENABLED (separate from stock sync) and per-channel Invexa billing switches (Amazon/Flipkart stay OFF by default until Step 2)
       security: [{ staffSession: [] }]
       responses:
         "200": { description: Updated Invexa One billing config }
@@ -1002,7 +1002,7 @@ paths:
         "200": { description: Retry sweep summary (attempted, billed, still_failing, dead_lettered) }
   /v1/admin/invexa/parcels/{id}/{action}:
     post:
-      summary: Execute Invexa One parcel call (ship/retry, delivered, undelivered, or bills refresh)
+      summary: Execute Invexa One Guide v3 parcel call (ship/retry with optional market invoice fields, delivered, undelivered with optional market credit note, or bills refresh)
       security: [{ staffSession: [] }]
       parameters:
         - name: id
@@ -1019,7 +1019,7 @@ paths:
         "200": { description: Invexa One parcel response }
   /v1/admin/marketplaces/orders/{id}/bill-invexa:
     post:
-      summary: Send marketplace order/PO to Invexa One Ship call with channel & channel_order_id (no payment_method/points)
+      summary: Send marketplace order or Blinkit/Zepto B2B PO to Invexa One Guide v3 Ship call (supports Amazon/Flipkart channel_invoice_number/date, Flipkart channel_self_ship & item line_id, and Blinkit/Zepto PO delivery_part -1/-2 splits)
       security: [{ staffSession: [] }]
       parameters:
         - name: id

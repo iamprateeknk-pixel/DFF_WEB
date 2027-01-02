@@ -77,13 +77,14 @@ class RecordingMockSqlDb implements SqlQueryable {
 describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trail", () => {
   const migrationsDir = resolve(__dirname, "../../migrations");
 
-  it("discovers ordered UP/DOWN migrations (0001..0004) and applies/skips/rolls back transactionally", async () => {
+  it("discovers ordered UP/DOWN migrations (0001..0005) and applies/skips/rolls back transactionally", async () => {
     const pairs = discoverMigrations(migrationsDir);
     expect(pairs.map((p) => p.id)).toEqual([
       "0001_dff_extensions",
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
       "0004_dff_invexa_billing",
+      "0005_dff_invexa_v3_market_bills",
     ]);
     for (const pair of pairs) {
       expect(pair.upSql.length).toBeGreaterThan(200);
@@ -97,6 +98,7 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
       "0004_dff_invexa_billing",
+      "0005_dff_invexa_v3_market_bills",
     ]);
     expect(firstRun.skipped).toEqual([]);
 
@@ -107,10 +109,11 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
       "0002_dff_growth_and_docs",
       "0003_dff_marketplace_hub",
       "0004_dff_invexa_billing",
+      "0005_dff_invexa_v3_market_bills",
     ]);
 
     const rolled = await runMigrationDownLast(db, migrationsDir);
-    expect(rolled.rolledBack).toBe("0004_dff_invexa_billing");
+    expect(rolled.rolledBack).toBe("0005_dff_invexa_v3_market_bills");
 
     db.tamperChecksum("0001_dff_extensions", "tampered_sha256");
     await expect(runMigrationsUp(db, migrationsDir)).rejects.toThrow(/MIGRATION_CHECKSUM_MISMATCH/);
@@ -184,7 +187,7 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
     expect(JSON.stringify(auditInsert!.values)).not.toContain("492811");
   });
 
-  it("persists and hydrates Invexa One parcel & return billing records via strictly parameterized SQL (Migration 0004)", async () => {
+  it("persists and hydrates Invexa One parcel & return billing records via strictly parameterized SQL (Migrations 0004 & 0005)", async () => {
     const { InvexaBillingService } = await import("../integrations/invexa/invexa-billing-service.js");
     const db = new RecordingMockSqlDb();
     const repo = new DffPostgresRepository(db);
@@ -228,10 +231,10 @@ describe("DFF SQL Migration Runner, Postgres Repository & Append-Only Audit Trai
     const parcelUpsert = db.queries.find((q) => q.text.includes("INSERT INTO dff_invexa_parcel_billing"));
     const returnUpsert = db.queries.find((q) => q.text.includes("INSERT INTO dff_invexa_return_billing"));
     expect(parcelUpsert).toBeDefined();
-    expect(parcelUpsert!.values?.length).toBe(30);
+    expect(parcelUpsert!.values?.length).toBe(35);
     expect(parcelUpsert!.values).toContain("WEB/2627/000001");
     expect(returnUpsert).toBeDefined();
-    expect(returnUpsert!.values?.length).toBe(24);
+    expect(returnUpsert!.values?.length).toBe(26);
     expect(returnUpsert!.values).toContain("WEBC/2627/000001");
 
     const fresh = new InvexaBillingService({ billingEnabled: true });

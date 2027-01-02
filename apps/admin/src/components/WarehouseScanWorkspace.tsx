@@ -18,6 +18,11 @@ interface InvexaParcelBillingDto {
   parcel_id: string;
   channel: string;
   channel_order_id: string | null;
+  channel_invoice_number?: string | null;
+  channel_invoice_date?: string | null;
+  channel_self_ship?: boolean;
+  buyer_name?: string | null;
+  buyer_gstin?: string | null;
   billing_status: "not_billed" | "billing" | "billed" | "needs_attention";
   external_number: string | null;
   external_url: string | null;
@@ -504,7 +509,7 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
           )}
         </div>
 
-        {/* Invexa One Parcel Billing Status Strip (Guide v2 Section 8) */}
+        {/* Invexa One Parcel Billing Status Strip (Guide v3 Section 8) */}
         <div
           style={{
             marginBottom: "14px",
@@ -567,6 +572,9 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
                   {activeTask.invexa_billing.external_number}
                 </a>{" "}
                 ({formatPaiseToInr(activeTask.invexa_billing.total_paise)})
+                {activeTask.invexa_billing.channel_self_ship && " • Self-Ship FLK"}
+                {activeTask.invexa_billing.channel_invoice_number && " • Market Bill"}
+                {activeTask.invexa_billing.buyer_gstin && ` • GSTIN ${activeTask.invexa_billing.buyer_gstin}`}
               </>
             )}
             {(activeTask.invexa_billing?.hold_for?.length ?? 0) > 0 && (

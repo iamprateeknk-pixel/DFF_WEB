@@ -14,16 +14,17 @@ import { WarehouseFulfillmentService } from "../../modules/fulfillment/warehouse
 import { createStaffPrincipalResolver } from "../../security/staff-auth.js";
 import { createCommerceFacadeServer } from "../../http/facade-server.js";
 import { allocateDiscountPaise } from "../../modules/promotion/discount-allocator.js";
+import { MarketplaceHubService } from "../../modules/marketplace/marketplace-hub-service.js";
 
 /**
- * Complete Automated Acceptance Suite for Website_to_Invexa_One_Billing_Developer_Guide_v2.pdf
- * Covers Official HMAC Test Vector (Section 4) + ALL 19 Section 10 Acceptance Tests +
- * Section 5 /handover Lock + Section 9 Retry/DLQ Window!
+ * Complete Automated Acceptance Suite for Website_to_Invexa_One_Billing_Developer_Guide_v3.pdf
+ * Covers Official HMAC Test Vector (Section 4) + ALL 22 Section 10 Acceptance Tests +
+ * Section 5 /handover Lock + Section 9 Retry/DLQ Window + HTTP Marketplace /bill-invexa!
  */
 
 function createFixture() {
   const outbox = new DurableOutboxWorker();
-  const mock = new InvexaOneMockServer("test-key-invexa-v2");
+  const mock = new InvexaOneMockServer("test-key-invexa-v3");
   const svc = new InvexaBillingService({
     billingEnabled: true,
     outbox,
@@ -32,7 +33,7 @@ function createFixture() {
   return { outbox, mock, svc };
 }
 
-describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 Acceptance Tests", () => {
+describe("Invexa One Billing v3 — Official Signing Vector & All 22 Section 10 Acceptance Tests", () => {
   let activeServer: Server | null = null;
 
   afterEach(async () => {
@@ -428,20 +429,53 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
     expect(localCn.ok).toBe(true);
   });
 
-  it("Tests #13 & #14: Amazon order gets AMZ invoice, duplicate Amazon order -> channel_order_used, return -> AMZC credit note with refund_paise 0", async () => {
+  it("Tests #13 & #14 (Guide v3 [LATER]): Amazon/Flipkart stay OFF by default; once enabled Amazon uses exact channel_invoice_number, rejects duplicate channel_order_id, and supports AMZC + marketplace credit notes", async () => {
     const { svc } = createFixture();
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    // Guide v3 Step 1 vs Step 2 safety rule: amazon & flipkart MUST default to OFF!
+    expect(svc.isChannelBillingEnabled("website")).toBe(true);
+    expect(svc.isChannelBillingEnabled("blinkit")).toBe(true);
+    expect(svc.isChannelBillingEnabled("zepto")).toBe(true);
+    expect(svc.isChannelBillingEnabled("meesho")).toBe(true);
+    expect(svc.isChannelBillingEnabled("amazon")).toBe(false);
+    expect(svc.isChannelBillingEnabled("flipkart")).toBe(false);
+
+    const pausedAmz = await svc.billShipment({
+      order_id: "DFF-2027-AMZ0",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-0000000-0000001",
+      channel_invoice_number: "IN-JAI1-00001",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T11:00:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(pausedAmz.ok).toBe(false);
+    expect(pausedAmz.status).toBe(409);
+    expect(pausedAmz.error?.code).toBe("channel_billing_paused");
+
+    // Enable Step 2 [LATER] for Amazon
+    svc.setChannelBillingEnabled("amazon", true);
+
     const amz = await svc.billShipment({
       order_id: "DFF-2027-AMZ1",
       parcel_id: "P1",
       channel: "amazon",
       channel_order_id: "402-1234567-1234567",
+      channel_invoice_number: "IN-JAI1-12345",
+      channel_invoice_date: todayIso,
       ordered_at: "2027-01-02T11:10:00Z",
       customer: { state: "Rajasthan", pincode: "302001" },
       lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
       grand_total_paise: 162500,
     });
     expect(amz.ok).toBe(true);
-    expect(amz.response?.invoice_number).toBe("AMZ/2627/000001");
+    expect(amz.response?.invoice_number).toBe("IN-JAI1-12345");
+    expect(amz.response?.invoice_date).toBe(todayIso);
+    expect(amz.record.channel_invoice_number).toBe("IN-JAI1-12345");
 
     // Duplicate same Amazon order number under another parcel -> 409 channel_order_used!
     const dupAmz = await svc.billShipment({
@@ -449,6 +483,8 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
       parcel_id: "P2",
       channel: "amazon",
       channel_order_id: "402-1234567-1234567",
+      channel_invoice_number: "IN-JAI1-12346",
+      channel_invoice_date: todayIso,
       ordered_at: "2027-01-02T11:11:00Z",
       customer: { state: "Rajasthan", pincode: "302001" },
       lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
@@ -458,7 +494,7 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
     expect(dupAmz.status).toBe(409);
     expect(dupAmz.error?.code).toBe("channel_order_used");
 
-    // Test #14: Return of Amazon order with refund_method: marketplace -> AMZC credit note, refund_paise: 0
+    // Test #14a: Return of Amazon order with refund_method: marketplace -> AMZC credit note, refund_paise: 0
     const amzRet = await svc.billReturn({
       return_id: "RET-AMZ-01",
       order_id: "DFF-2027-AMZ1",
@@ -470,6 +506,50 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
     expect(amzRet.ok).toBe(true);
     expect(amzRet.response?.credit_note_number).toBe("AMZC/2627/000001");
     expect(amzRet.response?.refund_paise).toBe(0);
+
+    // Test #14b: Amazon return supplying Amazon's own credit note number & date + duplicate market_bill_used guard
+    const amz2 = await svc.billShipment({
+      order_id: "DFF-2027-AMZ3",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-9999999-1234567",
+      channel_invoice_number: "IN-JAI1-99999",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T11:15:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 2, unit_price_paise: 162500 }],
+      grand_total_paise: 325000,
+    });
+    expect(amz2.ok).toBe(true);
+
+    const amzRetMarketCn = await svc.billReturn({
+      return_id: "RET-AMZ-02",
+      order_id: "DFF-2027-AMZ3",
+      parcel_id: "P1",
+      reason: "Amazon marketplace credit note return",
+      refund_method: "marketplace",
+      channel_credit_note_number: "CN-AMZ-2027-01",
+      channel_credit_note_date: todayIso,
+      lines: [{ line_id: "L1", qty: 1, condition: "good" }],
+    });
+    expect(amzRetMarketCn.ok).toBe(true);
+    expect(amzRetMarketCn.response?.credit_note_number).toBe("CN-AMZ-2027-01");
+    expect(amzRetMarketCn.record.channel_credit_note_number).toBe("CN-AMZ-2027-01");
+
+    // Reusing same marketplace credit note number -> 409 market_bill_used!
+    const dupMarketCn = await svc.billReturn({
+      return_id: "RET-AMZ-03",
+      order_id: "DFF-2027-AMZ3",
+      parcel_id: "P1",
+      reason: "Duplicate CN number attempt",
+      refund_method: "marketplace",
+      channel_credit_note_number: "CN-AMZ-2027-01",
+      channel_credit_note_date: todayIso,
+      lines: [{ line_id: "L1", qty: 1, condition: "good" }],
+    });
+    expect(dupMarketCn.ok).toBe(false);
+    expect(dupMarketCn.status).toBe(409);
+    expect(dupMarketCn.error?.code).toBe("market_bill_used");
   });
 
   it("Tests #15, #16 & #17: Unified points hold visible in store at once, 30-min expiry & release restores balance, partial-points return refunds money only", async () => {
@@ -938,5 +1018,472 @@ describe("Invexa One Billing v2 — Official Signing Vector & All 19 Section 10 
     expect(dueSweep).toEqual({ attempted: 1, billed: 1, still_failing: 0, dead_lettered: 0 });
     expect(retrySvc.getParcelBilling("DFF-2027-RETRY01", "P1")?.external_number).toBe("WEB/2627/000077");
     expect(retrySvc.getStatusSummary().counts.pending_retries).toBe(0);
+  });
+
+  it("Test #20 (Guide v3 [LATER]): Amazon without invoice # -> 422 bad_payload (market_bill_needed); bad format/date -> 422 bad_market_bill; duplicate invoice # -> 409 market_bill_used; no bill made", async () => {
+    const { svc, mock } = createFixture();
+    svc.setChannelBillingEnabled("amazon", true);
+    const stockBefore = mock.getItemStock("DFF-MAMRA-500G");
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    // 1. Missing channel_invoice_number -> 422 bad_payload (with fieldError market_bill_needed) & NO bill made
+    const missingInv = await svc.billShipment({
+      order_id: "DFF-2027-T20A",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000001-0000001",
+      ordered_at: "2027-01-02T12:00:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(missingInv.ok).toBe(false);
+    expect(missingInv.status).toBe(422);
+    expect(missingInv.error?.code).toBe("bad_payload");
+    expect(missingInv.error?.fieldErrors?.some((f) => f.code === "market_bill_needed")).toBe(true);
+    expect(mock.getStoredShipment("DFF-2027-T20A", "P1")).toBeNull();
+    expect(mock.getItemStock("DFF-MAMRA-500G")).toBe(stockBefore);
+
+    // 2. Invalid marketplace invoice # (>16 chars) -> 422 bad_market_bill
+    const badNum = await svc.billShipment({
+      order_id: "DFF-2027-T20B",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000002-0000002",
+      channel_invoice_number: "IN-JAIPUR-TOO-LONG-123456",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T12:01:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(badNum.ok).toBe(false);
+    expect(badNum.status).toBe(422);
+    expect(badNum.error?.code).toBe("bad_market_bill");
+    expect(mock.getStoredShipment("DFF-2027-T20B", "P1")).toBeNull();
+
+    // 3. Date older than 60 days or future -> 422 bad_market_bill
+    const oldDate = new Date(Date.now() - 65 * 86_400_000).toISOString().slice(0, 10);
+    const futureDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const staleRes = await svc.billShipment({
+      order_id: "DFF-2027-T20C",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000003-0000003",
+      channel_invoice_number: "IN-JAI1-30001",
+      channel_invoice_date: oldDate,
+      ordered_at: "2027-01-02T12:02:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(staleRes.status).toBe(422);
+    expect(staleRes.error?.code).toBe("bad_market_bill");
+
+    const futureRes = await svc.billShipment({
+      order_id: "DFF-2027-T20D",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000004-0000004",
+      channel_invoice_number: "IN-JAI1-30002",
+      channel_invoice_date: futureDate,
+      ordered_at: "2027-01-02T12:03:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(futureRes.status).toBe(422);
+    expect(futureRes.error?.code).toBe("bad_market_bill");
+
+    // 4. Valid first Amazon order bills with IN-JAI1-55555; second Amazon order reusing IN-JAI1-55555 -> 409 market_bill_used & NO bill made!
+    const okAmz = await svc.billShipment({
+      order_id: "DFF-2027-T20E",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000005-0000005",
+      channel_invoice_number: "IN-JAI1-55555",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T12:04:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(okAmz.ok).toBe(true);
+    expect(okAmz.response?.invoice_number).toBe("IN-JAI1-55555");
+    expect(mock.getItemStock("DFF-MAMRA-500G")).toBe(stockBefore - 1);
+
+    const dupInv = await svc.billShipment({
+      order_id: "DFF-2027-T20F",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-2000006-0000006",
+      channel_invoice_number: "IN-JAI1-55555",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T12:05:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-500G", qty: 1, unit_price_paise: 162500 }],
+      grand_total_paise: 162500,
+    });
+    expect(dupInv.ok).toBe(false);
+    expect(dupInv.status).toBe(409);
+    expect(dupInv.error?.code).toBe("market_bill_used");
+    expect(mock.getStoredShipment("DFF-2027-T20F", "P1")).toBeNull();
+    expect(mock.getItemStock("DFF-MAMRA-500G")).toBe(stockBefore - 1);
+  });
+
+  it("Test #21 (Guide v3 [LATER]): Flipkart order with channel_self_ship: true gets FLK/2627/... series; non-self-ship uses Flipkart invoice #", async () => {
+    const { svc } = createFixture();
+    svc.setChannelBillingEnabled("flipkart", true);
+    svc.setChannelBillingEnabled("amazon", true);
+    const todayIso = new Date().toISOString().slice(0, 10);
+
+    // 1. Flipkart Self-Ship (DFF delivers) -> leave channel_invoice_* out -> FLK/2627/000001
+    const flkSelf = await svc.billShipment({
+      order_id: "DFF-2027-T21A",
+      parcel_id: "P1",
+      channel: "flipkart",
+      channel_order_id: "OD33221100998877",
+      channel_self_ship: true,
+      ordered_at: "2027-01-02T12:10:00Z",
+      customer: { name: "Flipkart SelfShip Buyer", state: "Maharashtra", pincode: "400001" },
+      lines: [{ line_id: "FK_ITEM_88412", sku: "DFF-W180-500G", qty: 1, unit_price_paise: 109900 }],
+      grand_total_paise: 109900,
+    });
+    expect(flkSelf.ok).toBe(true);
+    expect(flkSelf.response?.invoice_number).toBe("FLK/2627/000001");
+    expect(flkSelf.record.channel_self_ship).toBe(true);
+
+    // 2. Flipkart Self-Ship MUST NOT send channel_invoice_number
+    const badSelf = await svc.billShipment({
+      order_id: "DFF-2027-T21B",
+      parcel_id: "P1",
+      channel: "flipkart",
+      channel_order_id: "OD33221100998878",
+      channel_self_ship: true,
+      channel_invoice_number: "FLK-BAD-01",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T12:11:00Z",
+      customer: { state: "Maharashtra", pincode: "400001" },
+      lines: [{ line_id: "FK_ITEM_88413", sku: "DFF-W180-500G", qty: 1, unit_price_paise: 109900 }],
+      grand_total_paise: 109900,
+    });
+    expect(badSelf.ok).toBe(false);
+    expect(badSelf.status).toBe(422);
+
+    // 3. Non-Flipkart channel MUST NOT set channel_self_ship: true
+    const badAmzSelf = await svc.billShipment({
+      order_id: "DFF-2027-T21C",
+      parcel_id: "P1",
+      channel: "amazon",
+      channel_order_id: "402-3322110-1122334",
+      channel_self_ship: true,
+      ordered_at: "2027-01-02T12:12:00Z",
+      customer: { state: "Rajasthan", pincode: "302001" },
+      lines: [{ line_id: "L1", sku: "DFF-W180-500G", qty: 1, unit_price_paise: 109900 }],
+      grand_total_paise: 109900,
+    });
+    expect(badAmzSelf.ok).toBe(false);
+    expect(badAmzSelf.status).toBe(422);
+
+    // 4. Flipkart fulfilled by Flipkart (not self-ship) uses Flipkart's invoice number
+    const flkMarket = await svc.billShipment({
+      order_id: "DFF-2027-T21D",
+      parcel_id: "P1",
+      channel: "flipkart",
+      channel_order_id: "OD33221100998879",
+      channel_invoice_number: "FLK-26-7788",
+      channel_invoice_date: todayIso,
+      ordered_at: "2027-01-02T12:13:00Z",
+      customer: { name: "Flipkart Buyer", state: "Karnataka", pincode: "560001" },
+      lines: [{ line_id: "FK_ITEM_88414", sku: "DFF-W180-500G", qty: 1, unit_price_paise: 109900 }],
+      grand_total_paise: 109900,
+    });
+    expect(flkMarket.ok).toBe(true);
+    expect(flkMarket.response?.invoice_number).toBe("FLK-26-7788");
+  });
+
+  it("Test #22 (Guide v3): Blinkit & Zepto B2B Purchase Orders bill to buyer company + GSTIN with BLK/ZEP series, -1/-2 partial deliveries, and Day-1 zero points for new accounts", async () => {
+    const { svc, mock } = createFixture();
+
+    // 1. Blinkit PO missing buyer GSTIN -> rejected 422 bad_gstin
+    const noGstin = await svc.billShipment({
+      order_id: "DFF-2027-BLK0",
+      parcel_id: "P1",
+      channel: "blinkit",
+      channel_order_id: "BLK-PO-2027-9000",
+      ordered_at: "2027-01-02T12:20:00Z",
+      customer: { name: "Blink Commerce Private Limited", state: "08", pincode: "302022" },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-250G", qty: 10, unit_price_paise: 74000 }],
+      grand_total_paise: 740000,
+    });
+    expect(noGstin.ok).toBe(false);
+    expect(noGstin.status).toBe(422);
+    expect(noGstin.error?.code).toBe("bad_gstin");
+
+    // 2. Blinkit PO split delivery Part 1 (-1) -> BLK/2627/000001 in Blinkit's company name & GSTIN!
+    const blk1 = await svc.billShipment({
+      order_id: "DFF-2027-BLK1",
+      parcel_id: "P1",
+      channel: "blinkit",
+      channel_order_id: "BLK-PO-2027-9001-1",
+      ordered_at: "2027-01-02T12:21:00Z",
+      customer: {
+        name: "Blink Commerce Private Limited",
+        gstin: "08AAICB7214N1Z4",
+        state: "08",
+        pincode: "302022",
+      },
+      lines: [{ line_id: "L1", sku: "DFF-MAMRA-250G", qty: 8, unit_price_paise: 74000 }],
+      grand_total_paise: 592000,
+    });
+    expect(blk1.ok).toBe(true);
+    expect(blk1.response?.invoice_number).toBe("BLK/2627/000001");
+    expect(blk1.response?.cgst_paise).toBeGreaterThan(0);
+    expect(blk1.response?.igst_paise).toBe(0);
+    expect(blk1.record.buyer_name).toBe("Blink Commerce Private Limited");
+    expect(blk1.record.buyer_gstin).toBe("08AAICB7214N1Z4");
+    const storedBlk1 = mock.getStoredShipment("DFF-2027-BLK1", "P1");
+    expect(storedBlk1?.buyerName).toBe("Blink Commerce Private Limited");
+    expect(storedBlk1?.buyerGstin).toBe("08AAICB7214N1Z4");
+
+    // 3. Blinkit PO split delivery Part 2 (-2) -> BLK/2627/000002!
+    const blk2 = await svc.billShipment({
+      order_id: "DFF-2027-BLK1",
+      parcel_id: "P2",
+      channel: "blinkit",
+      channel_order_id: "BLK-PO-2027-9001-2",
+      ordered_at: "2027-01-02T12:22:00Z",
+      customer: {
+        name: "Blink Commerce Private Limited",
+        gstin: "08AAICB7214N1Z4",
+        state: "08",
+        pincode: "302022",
+      },
+      lines: [{ line_id: "L1", sku: "DFF-W180-250G", qty: 10, unit_price_paise: 51000 }],
+      grand_total_paise: 510000,
+    });
+    expect(blk2.ok).toBe(true);
+    expect(blk2.response?.invoice_number).toBe("BLK/2627/000002");
+
+    // 4. Zepto B2B PO (Inter-state Delhi IGST) -> ZEP/2627/000001 in Zepto's company name!
+    const zep1 = await svc.billShipment({
+      order_id: "DFF-2027-ZEP1",
+      parcel_id: "P1",
+      channel: "zepto",
+      channel_order_id: "ZEP-PO-2027-4411",
+      ordered_at: "2027-01-02T12:25:00Z",
+      customer: {
+        name: "Kiranakart Technologies Pvt Ltd",
+        gstin: "07AAICK4821D1Z2",
+        state: "07",
+        pincode: "110020",
+      },
+      lines: [{ line_id: "L1", sku: "DFF-W180-500G", qty: 6, unit_price_paise: 98000 }],
+      grand_total_paise: 588000,
+    });
+    expect(zep1.ok).toBe(true);
+    expect(zep1.response?.invoice_number).toBe("ZEP/2627/000001");
+    expect(zep1.response?.igst_paise).toBeGreaterThan(0);
+    expect(zep1.response?.cgst_paise).toBe(0);
+
+    // 5. Guide v3 Day-1 Zero Points check: brand-new phone starts at 0 points (no old balance migrated!)
+    const freshPts = await svc.getPointsBalance("9829098765", 162500);
+    expect(freshPts.ok).toBe(true);
+    if (freshPts.ok && "balance" in freshPts.answer) {
+      expect(freshPts.answer.balance).toBe(0);
+      expect(freshPts.answer.usable_points).toBe(0);
+    }
+  });
+
+  it("HTTP POST /v1/admin/marketplaces/orders/:id/bill-invexa supports Guide v3 Blinkit split POs, Flipkart self-ship with item line_id, and Amazon self-numbered invoices", async () => {
+    const { svc, mock } = createFixture();
+    const catalogue = new CatalogueService(
+      [{ id: "cat_alm", slug: "almonds", name: "Almonds", parent_id: null, visible: true }],
+      [
+        {
+          id: "prod_m",
+          slug: "mamra",
+          name: "Mamra Almonds",
+          category_id: "cat_alm",
+          status: "published",
+          aliases: [],
+          description: "Mamra",
+          food_profile: {
+            ingredients: "100% Almonds",
+            allergens: "Tree Nuts",
+            storage: "Cool dry place",
+            shelf_life: "6 months",
+            origin: "Iran",
+            grade: "Bold",
+            fssai_verified_date: "2026-12-01",
+            manufacturer_packer: "Chirasvi Retail Pvt. Ltd.",
+            nutrition_per_100g: { energy_kcal: 608, protein_g: 21, carbs_g: 19, fat_g: 52, fiber_g: 12 },
+          },
+          variants: [
+            {
+              id: "var_mamra_500",
+              sku: "DFF-MAMRA-500G",
+              barcode: null,
+              label: "500 g",
+              net_weight_g: 500,
+              gross_weight_g: 560,
+              mrp_paise: 185000,
+              price_paise: 162500,
+              hsn_code: "08021200",
+              gst_rate_bps: 500,
+              archived: false,
+            },
+          ],
+        },
+      ],
+    );
+    const inventory = new InventoryReservationService();
+    inventory.setStock("var_mamra_500", "loc_jaipur_hq", 100);
+    const warehouse = new WarehouseFulfillmentService();
+    const marketplaceHub = new MarketplaceHubService({
+      catalogue,
+      inventory,
+      finance: new FinancialDocumentService(),
+      warehouse,
+    });
+
+    const server = createCommerceFacadeServer({
+      catalogue,
+      checkout: new CheckoutPaymentService({
+        pickupPin: "302001",
+        freeShippingThresholdPaise: 149900,
+        flatShippingPaise: 9900,
+        codFeePaise: 4900,
+        quoteTtlMs: 900_000,
+        razorpaySecret: "s",
+        razorpayWebhookSecret: "s",
+        shiprocket: { fetchQuotes: async () => [] },
+        inventory,
+        getLocalCourierPolicies: () => [],
+      }),
+      tracking: new BrandedTrackingService(),
+      warehouse,
+      inventory,
+      marketplaceHub,
+      invexaBilling: svc,
+      resolveStaffPrincipal: createStaffPrincipalResolver({ allowSandboxHeaders: true }),
+    });
+    activeServer = server;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+    const staffHeaders = {
+      "Content-Type": "application/json",
+      "x-dff-staff-role": "owner",
+      "x-dff-staff-mfa": "true",
+    };
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const blkOrd = marketplaceHub.ingestOrderOrPo({
+      channel: "blinkit",
+      draft: {
+        external_order_id: "BLK-PO-HTTP-01",
+        order_type: "b2b_po",
+        payment_mode: "b2b_credit_30d",
+        buyer_name: "Blink Commerce Private Limited",
+        buyer_gstin: "08AAICB7214N1Z4",
+        buyer_state_code: "08",
+        dark_store_or_city: "Sitapura Jaipur 302022",
+        shipping_address_line: "Plot E-412, Sitapura, Jaipur 302022",
+        sla_hours: 48,
+        items: [{ internal_sku: "DFF-MAMRA-500G", quantity: 4 }],
+      },
+    });
+    expect(blkOrd.ok).toBe(true);
+    if (!blkOrd.ok) return;
+
+    // 1. Blinkit split Part 1 via HTTP -> BLK/2627/000001 with channel_order_id "BLK-PO-HTTP-01-1"
+    const blkHttp = await fetch(`${base}/v1/admin/marketplaces/orders/${blkOrd.order.id}/bill-invexa`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({ delivery_part: 1 }),
+    });
+    expect(blkHttp.status).toBe(200);
+    const blkJson = (await blkHttp.json()) as {
+      ok: boolean;
+      record: { external_number: string; channel_order_id: string; buyer_gstin: string };
+    };
+    expect(blkJson.record.external_number).toBe("BLK/2627/000001");
+    expect(blkJson.record.channel_order_id).toBe("BLK-PO-HTTP-01-1");
+    expect(blkJson.record.buyer_gstin).toBe("08AAICB7214N1Z4");
+
+    // 2. Enable Flipkart & Amazon Step 2 via /v1/admin/invexa/config
+    const cfgRes = await fetch(`${base}/v1/admin/invexa/config`, {
+      method: "PATCH",
+      headers: staffHeaders,
+      body: JSON.stringify({ channel_billing_enabled: { amazon: true, flipkart: true } }),
+    });
+    expect(cfgRes.status).toBe(200);
+
+    // 3. Flipkart Self-Ship via HTTP -> FLK/2627/000001 and line_id uses Flipkart external_listing_id
+    marketplaceHub.upsertListing({
+      channel: "flipkart",
+      internal_sku: "DFF-MAMRA-500G",
+      external_listing_id: "FSNMAMRA500ITEM",
+    });
+    const flkOrd = marketplaceHub.ingestOrderOrPo({
+      channel: "flipkart",
+      draft: {
+        external_order_id: "ODHTTP990011",
+        order_type: "b2c_order",
+        payment_mode: "prepaid",
+        buyer_name: "Flipkart HTTP Customer",
+        buyer_gstin: null,
+        buyer_state_code: "27",
+        dark_store_or_city: "Mumbai 400001",
+        shipping_address_line: "Bandra West, Mumbai 400050",
+        sla_hours: 24,
+        items: [{ internal_sku: "DFF-MAMRA-500G", quantity: 1 }],
+      },
+    });
+    expect(flkOrd.ok).toBe(true);
+    if (!flkOrd.ok) return;
+
+    const flkHttp = await fetch(`${base}/v1/admin/marketplaces/orders/${flkOrd.order.id}/bill-invexa`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({ channel_self_ship: true }),
+    });
+    expect(flkHttp.status).toBe(200);
+    const flkJson = (await flkHttp.json()) as {
+      record: { external_number: string; channel_self_ship: boolean; last_payload: { lines: Array<{ line_id: string }> } };
+    };
+    expect(flkJson.record.external_number).toBe("FLK/2627/000001");
+    expect(flkJson.record.channel_self_ship).toBe(true);
+    expect(flkJson.record.last_payload.lines[0]?.line_id).toBe("FSNMAMRA500ITEM");
+
+    // 4. Amazon self-numbered invoice via HTTP -> exact IN-JAI1-88990
+    const amzOrd = marketplaceHub.ingestOrderOrPo({
+      channel: "amazon_in",
+      draft: {
+        external_order_id: "402-HTTP-8899001",
+        order_type: "b2c_order",
+        payment_mode: "prepaid",
+        buyer_name: "Amazon HTTP Buyer",
+        buyer_gstin: null,
+        buyer_state_code: "08",
+        dark_store_or_city: "Jaipur 302001",
+        shipping_address_line: "MI Road, Jaipur 302001",
+        sla_hours: 24,
+        items: [{ internal_sku: "DFF-MAMRA-500G", quantity: 1 }],
+      },
+    });
+    expect(amzOrd.ok).toBe(true);
+    if (!amzOrd.ok) return;
+
+    const amzHttp = await fetch(`${base}/v1/admin/marketplaces/orders/${amzOrd.order.id}/bill-invexa`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({ channel_invoice_number: "IN-JAI1-88990", channel_invoice_date: todayIso }),
+    });
+    expect(amzHttp.status).toBe(200);
+    const amzJson = (await amzHttp.json()) as { record: { external_number: string; order_id: string } };
+    expect(amzJson.record.external_number).toBe("IN-JAI1-88990");
+    expect(mock.getStoredShipment(amzJson.record.order_id, "P1")?.invoiceNumber).toBe("IN-JAI1-88990");
   });
 });

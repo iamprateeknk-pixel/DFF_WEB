@@ -74,7 +74,7 @@ What this script does automatically:
 1. Validates `infrastructure/docker/docker-compose.prod.yml` against `.env.prod` (blocks if any `CHANGE_ME_` placeholders remain).
 2. Builds all 3 non-root production containers (`commerce-api`, `storefront` with `NEXT_PUBLIC_API_URL`, `admin` with `VITE_API_URL`).
 3. Starts **PostgreSQL 16** (with persistent Docker volume `dff_prod_pgdata`), **Redis 7**, **Commerce API**, **Storefront**, **Admin**, and **Caddy Auto-SSL**.
-4. Runs **PostgreSQL migrations `0001..0004`** (`node apps/commerce-api/dist/scripts/migrate.js --require-db`) across all **34 tables** (core commerce, growth/documents, 7-channel Marketplace Hub, and Invexa One Billing) without seeding synthetic test data.
+4. Runs **PostgreSQL migrations `0001..0005`** (`node apps/commerce-api/dist/scripts/migrate.js --require-db`) across all **34 tables** (core commerce, growth/documents, 7-channel Marketplace Hub, and Invexa One Billing Guide v3) without seeding synthetic test data.
 5. Verifies `/health` and container status.
 
 ---
@@ -98,7 +98,7 @@ Once live on `https://api.<your-domain>`:
 - **Zepto Brand Portal**: `https://api.<your-domain>/v1/webhooks/marketplaces/zepto`
 - **JioMart Seller**: `https://api.<your-domain>/v1/webhooks/marketplaces/jiomart`
 
-### C. Invexa One Billing & Unified Store+Website Reward Points (Guide v2)
+### C. Invexa One Billing & Unified Store+Website Reward Points (Guide v3)
 1. Share your VPS static public IPv4 (`curl -4 ifconfig.me`) with the Invexa One team if IP allowlisting is enabled.
 2. Add your live Invexa credentials to `.env.prod` (keeping `LOGIC_ERP_SYNC_ENABLED=false` separate from billing):
    ```dotenv
@@ -106,7 +106,10 @@ Once live on `https://api.<your-domain>`:
    INVEXA_URL=https://invexaretail.com/v1/channels/hooks/<YOUR_COMPANY_ID>/website
    INVEXA_KEY=<YOUR_INVEXA_SIGNING_KEY>
    ```
-3. Re-run `./scripts/vps-deploy.sh` (or `./scripts/vps-deploy-host-pg.sh`), open **Admin → Payments & Finance**, click **Run Invexa SKU Check (`check`)** to verify every SKU's HSN & GST rate, and confirm per-channel billing toggles with your CA to prevent double GST reporting.
+3. Re-run `./scripts/vps-deploy.sh` (or `./scripts/vps-deploy-host-pg.sh`), open **Admin → Payments & Finance**, click **Run Invexa SKU Check (`check`)** to verify every SKU's HSN & GST rate.
+4. **Guide v3 Two-Step Rollout**:
+   - **Step 1 (Launch Day)**: `website`, `blinkit`, `zepto`, and `meesho` are enabled by default. Blinkit/Zepto B2B POs bill directly to the buyer company name & GSTIN (supports `-1`/`-2` split delivery parts). Reward points start at `0` on go-live day (old website balances are not migrated).
+   - **Step 2 (`[LATER]`)**: `amazon` and `flipkart` stay **OFF by default** in **Finance → Invexa Channel Matrix**. Keep them OFF until Invexa One confirms Step 2 is live; then switch them ON and enter marketplace invoice number + date (or tick **We deliver it** for Flipkart self-ship `FLK` series) before clicking **Bill in Invexa One**.
 
 ---
 

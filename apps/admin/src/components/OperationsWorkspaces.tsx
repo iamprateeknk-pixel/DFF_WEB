@@ -499,6 +499,8 @@ export function WebsiteStudioWorkspace({ session }: { session: AdminStaffSession
  * 3. Payments, GST Invoices, Credit Notes, Quotations, Challans & Settlements
  * ============================================================================ */
 interface InvexaStatusPayload {
+  guide_version?: string;
+  step2_later_channels?: string[];
   billing_enabled: boolean;
   mode: "live" | "mock" | "disabled";
   endpoint_url: string;
@@ -518,6 +520,11 @@ interface InvexaStatusPayload {
     parcel_id: string;
     channel: string;
     channel_order_id: string | null;
+    channel_invoice_number?: string | null;
+    channel_invoice_date?: string | null;
+    channel_self_ship?: boolean;
+    buyer_name?: string | null;
+    buyer_gstin?: string | null;
     billing_status: string;
     external_number: string | null;
     external_url: string | null;
@@ -774,7 +781,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      {/* Invexa One Billing & Unified Points Control Card (Guide v2 Sections 2, 3, 4, 8) */}
+      {/* Invexa One Billing & Unified Points Control Card (Guide v3 Sections 2, 3, 4, 8) */}
       <div
         style={{
           backgroundColor: dffColors.white,
@@ -789,7 +796,7 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
           <div>
             <div style={{ fontSize: "0.72rem", fontWeight: 700, color: dffColors.brandGold, letterSpacing: "0.05em" }}>
-              INVEXA ONE BILLING CONNECTOR (GUIDE V2 • SEPARATE FROM STOCK SYNC)
+              INVEXA ONE BILLING CONNECTOR (GUIDE V3 • STEP 1 LIVE • STEP 2 [LATER] AMAZON/FLIPKART OFF BY DEFAULT)
             </div>
             <h2 style={{ margin: "2px 0", fontSize: "1.125rem" }}>
               Invexa One GST Invoicing &amp; Unified Store+Web Loyalty{" "}
@@ -875,33 +882,56 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
           </div>
         </div>
 
-        {/* Per-channel billing switches (Guide v2 Page 3 CA advisory) */}
+        {/* Per-channel billing switches (Guide v3 Two-Step Rollout: Amazon & Flipkart OFF until Step 2) */}
         {invexaStatus && (
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", fontSize: "0.75rem" }}>
-            <strong>Channels Billed via Invexa:</strong>
-            {Object.entries(invexaStatus.channel_billing_enabled).map(([ch, on]) => (
-              <label
-                key={ch}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "4px",
-                  padding: "3px 8px",
-                  borderRadius: "6px",
-                  backgroundColor: on ? "#ECFDF5" : dffColors.ivory,
-                  border: `1px solid ${on ? "#10B981" : dffColors.border}`,
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={(e) => void toggleInvexaChannel(ch, e.target.checked)}
-                />
-                {ch}
-              </label>
-            ))}
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", fontSize: "0.75rem" }}>
+              <strong>Channels Billed via Invexa:</strong>
+              {Object.entries(invexaStatus.channel_billing_enabled).map(([ch, on]) => {
+                const isStep2Later = (invexaStatus.step2_later_channels ?? ["amazon", "flipkart"]).includes(ch);
+                return (
+                  <label
+                    key={ch}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      padding: "3px 8px",
+                      borderRadius: "6px",
+                      backgroundColor: on ? "#ECFDF5" : isStep2Later ? "#FFFBEB" : dffColors.ivory,
+                      border: `1px solid ${on ? "#10B981" : isStep2Later ? "#F59E0B" : dffColors.border}`,
+                      cursor: "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) => void toggleInvexaChannel(ch, e.target.checked)}
+                    />
+                    {ch}
+                    {isStep2Later && (
+                      <span
+                        style={{
+                          fontSize: "0.65rem",
+                          padding: "1px 4px",
+                          borderRadius: "4px",
+                          backgroundColor: on ? "#D1FAE5" : "#FEF3C7",
+                          color: on ? "#065F46" : "#92400E",
+                          fontWeight: 700,
+                        }}
+                      >
+                        Step 2 LATER
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: "0.72rem", color: dffColors.mutedText }}>
+              Guide v3 Rule: Keep <strong>amazon</strong> &amp; <strong>flipkart</strong> OFF until Invexa One Step 2 is live (prevents duplicate invoice numbers).{" "}
+              <strong>blinkit</strong> &amp; <strong>zepto</strong> bill B2B POs directly to buyer company + GSTIN. Reward points start at <strong>0</strong> on go-live day.
+            </div>
           </div>
         )}
 
@@ -953,7 +983,9 @@ export function FinanceWorkspace({ session }: { session: AdminStaffSession }) {
               >
                 <span>
                   <strong>{b.external_number ?? b.billing_status.toUpperCase()}</strong> ({b.channel}
-                  {b.channel_order_id ? ` • ${b.channel_order_id}` : ""} • Order {b.order_id} / {b.parcel_id}) —{" "}
+                  {b.channel_self_ship ? " • Self-Ship" : ""}
+                  {b.channel_order_id ? ` • ${b.channel_order_id}` : ""} • Order {b.order_id} / {b.parcel_id})
+                  {b.buyer_gstin ? ` • Bill-To: ${b.buyer_name ?? "B2B"} (${b.buyer_gstin})` : ""} —{" "}
                   {formatPaiseToInr(b.total_paise)}
                 </span>
                 {b.external_url && (

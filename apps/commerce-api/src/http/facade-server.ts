@@ -133,7 +133,11 @@ function buildSecurityHeaders(
     "Referrer-Policy": "strict-origin-when-cross-origin",
   };
   const origin = req.headers.origin;
-  if (origin && allowedOrigins.includes(origin)) {
+  const normalizedOrigin = origin ? origin.trim().replace(/\/+$/, "") : "";
+  const isAllowedOrigin =
+    Boolean(normalizedOrigin) &&
+    allowedOrigins.some((o) => o.trim().replace(/\/+$/, "") === normalizedOrigin);
+  if (origin && isAllowedOrigin) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Vary"] = "Origin";
     headers["Access-Control-Allow-Credentials"] = "true";

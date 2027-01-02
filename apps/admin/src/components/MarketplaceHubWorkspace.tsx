@@ -287,6 +287,31 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
   const [packExpiry, setPackExpiry] = useState("2027-07-30");
   const [packShelfPct, setPackShelfPct] = useState("88");
   const [grnQtyByOrder, setGrnQtyByOrder] = useState<Record<string, string>>({});
+  const [invexaInputsByOrder, setInvexaInputsByOrder] = useState<
+    Record<
+      string,
+      {
+        invoiceNumber: string;
+        invoiceDate: string;
+        selfShip: boolean;
+        deliveryPart: string;
+      }
+    >
+  >({});
+  const [invexaBilledByOrder, setInvexaBilledByOrder] = useState<
+    Record<
+      string,
+      {
+        externalNumber: string;
+        invoiceDate: string | null;
+        externalUrl: string | null;
+        channelSelfShip: boolean;
+        buyerName: string | null;
+        buyerGstin: string | null;
+        channelOrderId: string | null;
+      }
+    >
+  >({});
 
   // SKU Listing mapping form
   const [mapChannel, setMapChannel] = useState<MarketplaceChannelCode>("amazon_in");
@@ -523,21 +548,108 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
     }
   };
 
+  const getInvexaInput = (orderId: string) =>
+    invexaInputsByOrder[orderId] ?? {
+      invoiceNumber: "",
+      invoiceDate: new Date().toISOString().slice(0, 10),
+      selfShip: false,
+      deliveryPart: "",
+    };
+
+  const updateInvexaInput = (
+    orderId: string,
+    patch: Partial<{ invoiceNumber: string; invoiceDate: string; selfShip: boolean; deliveryPart: string }>,
+  ) => {
+    setInvexaInputsByOrder((prev) => ({
+      ...prev,
+      [orderId]: {
+        ...(prev[orderId] ?? {
+          invoiceNumber: "",
+          invoiceDate: new Date().toISOString().slice(0, 10),
+          selfShip: false,
+          deliveryPart: "",
+        }),
+        ...patch,
+      },
+    }));
+  };
+
+  const isInvexaOrderReady = (order: OrderDto): boolean => {
+    const inp = getInvexaInput(order.id);
+    if (order.channel === "amazon_in") {
+      return (
+        /^[A-Za-z0-9/-]{1,16}$/.test(inp.invoiceNumber.trim()) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(inp.invoiceDate.trim())
+      );
+    }
+    if (order.channel === "flipkart") {
+      if (inp.selfShip) return true;
+      return (
+        /^[A-Za-z0-9/-]{1,16}$/.test(inp.invoiceNumber.trim()) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(inp.invoiceDate.trim())
+      );
+    }
+    return true;
+  };
+
   const handleBillInInvexa = async (order: OrderDto) => {
+    const inp = getInvexaInput(order.id);
+    const payload: Record<string, unknown> = {};
+    if (order.channel === "amazon_in") {
+      payload.channel_invoice_number = inp.invoiceNumber.trim();
+      payload.channel_invoice_date = inp.invoiceDate.trim();
+    } else if (order.channel === "flipkart") {
+      if (inp.selfShip) {
+        payload.channel_self_ship = true;
+      } else {
+        payload.channel_invoice_number = inp.invoiceNumber.trim();
+        payload.channel_invoice_date = inp.invoiceDate.trim();
+      }
+    } else if ((order.channel === "blinkit" || order.channel === "zepto") && inp.deliveryPart.trim()) {
+      payload.delivery_part = Number(inp.deliveryPart.trim());
+    }
+
     setBusy(true);
     const res = await adminFetch<{
       ok: boolean;
-      record?: { external_number?: string; external_url?: string; channel?: string };
+      record?: {
+        external_number?: string;
+        invoice_date?: string | null;
+        external_url?: string | null;
+        channel?: string;
+        channel_order_id?: string | null;
+        channel_self_ship?: boolean;
+        buyer_name?: string | null;
+        buyer_gstin?: string | null;
+      };
       error?: { code?: string; message?: string };
     }>(`/v1/admin/marketplaces/orders/${encodeURIComponent(order.id)}/bill-invexa`, session, {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(payload),
     });
     setBusy(false);
     if (res.ok && res.data.record?.external_number) {
+      const rec = res.data.record;
+      setInvexaBilledByOrder((prev) => ({
+        ...prev,
+        [order.id]: {
+          externalNumber: rec.external_number!,
+          invoiceDate: rec.invoice_date ?? null,
+          externalUrl: rec.external_url ?? null,
+          channelSelfShip: Boolean(rec.channel_self_ship),
+          buyerName: rec.buyer_name ?? null,
+          buyerGstin: rec.buyer_gstin ?? null,
+          channelOrderId: rec.channel_order_id ?? order.external_order_id,
+        },
+      }));
+      const extraTag = rec.channel_self_ship
+        ? " (Flipkart Self-Ship → FLK series)"
+        : rec.buyer_gstin
+          ? ` (B2B PO Bill-To: ${rec.buyer_name ?? order.buyer_name} • GSTIN ${rec.buyer_gstin})`
+          : "";
       setNotice({
         kind: "ok",
-        text: `Invexa One billed ${order.channel_name} (${order.external_order_id}) → ${res.data.record.external_number}!`,
+        text: `Invexa One billed ${order.channel_name} (${rec.channel_order_id ?? order.external_order_id}) → ${rec.external_number}${extraTag}!`,
       });
       void loadOverview();
     } else if (res.ok) {
@@ -1644,30 +1756,202 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
                         >
                           <Printer size={13} /> 4×6 {o.order_type === "b2b_po" ? "ASN Label" : "Ship Label"}
                         </a>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Guide v3 Section 8: Invexa One Billing Bar (Amazon/Flipkart market invoice + Flipkart Self-Ship + Blinkit/Zepto B2B PO) */}
+                  {o.status !== "new" && (() => {
+                    const inp = getInvexaInput(o.id);
+                    const ready = isInvexaOrderReady(o);
+                    const billed = invexaBilledByOrder[o.id];
+                    const isAmz = o.channel === "amazon_in";
+                    const isFlk = o.channel === "flipkart";
+                    const isQcomInvexa = o.channel === "blinkit" || o.channel === "zepto";
+                    return (
+                      <div
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "6px",
+                          backgroundColor: billed ? "#ECFDF5" : "#FFFBEB",
+                          border: `1px solid ${billed ? "#10B981" : dffColors.brandGold}`,
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "8px",
+                          fontSize: "0.74rem",
+                        }}
+                      >
+                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+                          <strong style={{ color: dffColors.brandNavy }}>Invexa One (v3):</strong>
+
+                          {isAmz && (
+                            <>
+                              <span style={{ padding: "1px 6px", borderRadius: "4px", backgroundColor: "#FEF3C7", color: "#92400E", fontWeight: 700, fontSize: "0.68rem" }}>
+                                Step 2 LATER
+                              </span>
+                              <input
+                                type="text"
+                                aria-label={`Amazon Invoice Number ${o.external_order_id}`}
+                                placeholder="Amazon Invoice # (e.g. IN-JAI1-12345)"
+                                maxLength={16}
+                                value={inp.invoiceNumber}
+                                onChange={(e) => updateInvexaInput(o.id, { invoiceNumber: e.target.value })}
+                                style={{
+                                  width: "195px",
+                                  minHeight: "30px",
+                                  padding: "2px 8px",
+                                  borderRadius: "5px",
+                                  border: `1px solid ${dffColors.border}`,
+                                  fontSize: "0.74rem",
+                                }}
+                              />
+                              <input
+                                type="date"
+                                aria-label={`Amazon Invoice Date ${o.external_order_id}`}
+                                value={inp.invoiceDate}
+                                onChange={(e) => updateInvexaInput(o.id, { invoiceDate: e.target.value })}
+                                style={{
+                                  minHeight: "30px",
+                                  padding: "2px 6px",
+                                  borderRadius: "5px",
+                                  border: `1px solid ${dffColors.border}`,
+                                  fontSize: "0.74rem",
+                                }}
+                              />
+                            </>
+                          )}
+
+                          {isFlk && (
+                            <>
+                              <span style={{ padding: "1px 6px", borderRadius: "4px", backgroundColor: "#FEF3C7", color: "#92400E", fontWeight: 700, fontSize: "0.68rem" }}>
+                                Step 2 LATER
+                              </span>
+                              <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontWeight: 700, cursor: "pointer" }}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`We deliver it ${o.external_order_id}`}
+                                  checked={inp.selfShip}
+                                  onChange={(e) =>
+                                    updateInvexaInput(o.id, {
+                                      selfShip: e.target.checked,
+                                      ...(e.target.checked ? { invoiceNumber: "" } : {}),
+                                    })
+                                  }
+                                />
+                                We deliver it (Self-Ship → FLK)
+                              </label>
+                              {!inp.selfShip ? (
+                                <>
+                                  <input
+                                    type="text"
+                                    aria-label={`Flipkart Invoice Number ${o.external_order_id}`}
+                                    placeholder="Flipkart Invoice # (≤16 chars)"
+                                    maxLength={16}
+                                    value={inp.invoiceNumber}
+                                    onChange={(e) => updateInvexaInput(o.id, { invoiceNumber: e.target.value })}
+                                    style={{
+                                      width: "185px",
+                                      minHeight: "30px",
+                                      padding: "2px 8px",
+                                      borderRadius: "5px",
+                                      border: `1px solid ${dffColors.border}`,
+                                      fontSize: "0.74rem",
+                                    }}
+                                  />
+                                  <input
+                                    type="date"
+                                    aria-label={`Flipkart Invoice Date ${o.external_order_id}`}
+                                    value={inp.invoiceDate}
+                                    onChange={(e) => updateInvexaInput(o.id, { invoiceDate: e.target.value })}
+                                    style={{
+                                      minHeight: "30px",
+                                      padding: "2px 6px",
+                                      borderRadius: "5px",
+                                      border: `1px solid ${dffColors.border}`,
+                                      fontSize: "0.74rem",
+                                    }}
+                                  />
+                                </>
+                              ) : (
+                                <span style={{ color: "#166534", fontWeight: 700 }}>
+                                  Invexa issues FLK/2627/... series (no marketplace invoice # needed)
+                                </span>
+                              )}
+                            </>
+                          )}
+
+                          {isQcomInvexa && (
+                            <>
+                              <span style={{ color: "#5B21B6", fontWeight: 700 }}>
+                                B2B PO Bill-To: {o.buyer_name} • GSTIN {o.buyer_gstin ?? "REQUIRED"}
+                              </span>
+                              <select
+                                aria-label={`PO Delivery Part ${o.external_order_id}`}
+                                value={inp.deliveryPart}
+                                onChange={(e) => updateInvexaInput(o.id, { deliveryPart: e.target.value })}
+                                style={{
+                                  minHeight: "30px",
+                                  padding: "2px 6px",
+                                  borderRadius: "5px",
+                                  border: `1px solid ${dffColors.border}`,
+                                  fontSize: "0.72rem",
+                                }}
+                              >
+                                <option value="">Full PO ({o.external_order_id})</option>
+                                <option value="1">Split Part 1 ({o.external_order_id}-1)</option>
+                                <option value="2">Split Part 2 ({o.external_order_id}-2)</option>
+                                <option value="3">Split Part 3 ({o.external_order_id}-3)</option>
+                              </select>
+                            </>
+                          )}
+
+                          {billed && (
+                            <span style={{ padding: "2px 8px", borderRadius: "999px", backgroundColor: "#DCFCE7", color: "#166534", fontWeight: 700 }}>
+                              ✓ Billed: {billed.externalNumber}
+                              {billed.channelSelfShip ? " (Self-Ship)" : ""}
+                              {billed.externalUrl && (
+                                <>
+                                  {" • "}
+                                  <a href={billed.externalUrl} target="_blank" rel="noreferrer" style={{ color: dffColors.brandNavy }}>
+                                    PDF
+                                  </a>
+                                </>
+                              )}
+                            </span>
+                          )}
+                        </div>
+
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || !ready}
+                          title={
+                            ready
+                              ? "Send shipment billing call to Invexa One"
+                              : "Fill marketplace invoice number (<=16 chars) and date first (or tick 'We deliver it' for Flipkart)"
+                          }
                           onClick={() => void handleBillInInvexa(o)}
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
                             gap: "4px",
                             minHeight: "32px",
-                            padding: "0 10px",
+                            padding: "0 12px",
                             borderRadius: "6px",
                             border: "none",
-                            backgroundColor: dffColors.brandGold,
-                            color: dffColors.brandNavy,
+                            backgroundColor: ready ? dffColors.brandGold : "#E5E7EB",
+                            color: ready ? dffColors.brandNavy : "#6B7280",
                             fontSize: "0.75rem",
                             fontWeight: 700,
-                            cursor: "pointer",
+                            cursor: busy || !ready ? "not-allowed" : "pointer",
                           }}
                         >
                           <Zap size={13} /> Bill in Invexa One
                         </button>
-                      </>
-                    )}
-                  </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

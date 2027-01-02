@@ -26,8 +26,10 @@ import type {
 
 /**
  * Production Invexa One Billing & Unified Loyalty Connector
- * Adheres strictly to Website_to_Invexa_One_Billing_Developer_Guide_v2.pdf:
+ * Adheres strictly to Website_to_Invexa_One_Billing_Developer_Guide_v3.pdf:
  * - Controlled ONLY by INVEXA_BILLING_ENABLED (separate from stock sync switch!)
+ * - Step 1 channels (website, blinkit, zepto, meesho) enabled by default;
+ *   Step 2 [LATER] channels (amazon, flipkart) stay OFF by default until Step 2 goes live!
  * - Exact HMAC-SHA256 signing + 30s timeout + Section 9 retry schedule (10s, 30s, 2m, 10m, 30m -> 6h DLQ)
  * - Blocks /handover until billing_status === "billed" AND hold_for is empty
  * - Never sends legacy website-invoiced orders/returns to Invexa One
@@ -117,11 +119,13 @@ export class InvexaBillingService {
   private readonly returnRecords = new Map<string, InvexaReturnBillingRecord>();
   private readonly activePointHolds = new Map<string, ActivePointsHoldRecord>();
   private readonly legacyWebsiteOrders = new Set<string>();
-  // Per-channel toggle per CA advisory (Page 3): only send channels where company issues the tax invoice
+  // Guide v3 Two-Step Rollout (Pages 1, 8, 9, 11):
+  // Step 1 channels are ready for launch; Step 2 [LATER] channels (amazon, flipkart) stay OFF by default
+  // until Prateek confirms Invexa One Step 2 is live (otherwise duplicate invoice numbers could occur).
   private readonly channelBillingEnabled = new Map<InvexaChannel, boolean>([
     ["website", true],
-    ["amazon", true],
-    ["flipkart", true],
+    ["amazon", false],
+    ["flipkart", false],
     ["blinkit", true],
     ["zepto", true],
     ["meesho", true],
@@ -231,6 +235,8 @@ export class InvexaBillingService {
     const parcels = [...this.parcelRecords.values()];
     const returns = [...this.returnRecords.values()];
     return {
+      guide_version: "v3" as const,
+      step2_later_channels: ["amazon", "flipkart"] as InvexaChannel[],
       billing_enabled: this.billingEnabled,
       mode: this.getMode(),
       endpoint_url: this.invexaUrl || "in-process://mock-invexa-one",
@@ -337,6 +343,11 @@ export class InvexaBillingService {
         parcel_id: parcelId,
         channel,
         channel_order_id: channelOrderId,
+        channel_invoice_number: null,
+        channel_invoice_date: null,
+        channel_self_ship: false,
+        buyer_name: null,
+        buyer_gstin: null,
         issued_by: "invexa",
         billing_status: "not_billed",
         external_number: null,
@@ -468,9 +479,12 @@ export class InvexaBillingService {
     const channel: InvexaChannel = req.channel ?? "website";
     if (!this.isChannelBillingEnabled(channel)) {
       const rec = this.getOrInitParcelRecord(req.order_id, req.parcel_id, channel, req.channel_order_id ?? null);
+      const isStep2 = channel === "amazon" || channel === "flipkart";
       rec.billing_status = "needs_attention";
       rec.last_error_code = "channel_billing_paused";
-      rec.last_error_message = `Invexa billing is paused for channel '${channel}' pending CA confirmation.`;
+      rec.last_error_message = isStep2
+        ? `Invexa billing for '${channel}' stays OFF by default until Invexa One Step 2 ([LATER]) goes live. Switch it ON in Finance → Invexa Channel Matrix once Step 2 is confirmed.`
+        : `Invexa billing is paused for channel '${channel}' pending CA confirmation.`;
       return {
         ok: false,
         status: 409,
@@ -489,6 +503,12 @@ export class InvexaBillingService {
       channel,
       req.channel_order_id ?? null,
     );
+    rec.channel_order_id = req.channel_order_id?.trim() || rec.channel_order_id;
+    rec.channel_invoice_number = req.channel_invoice_number?.trim() || null;
+    rec.channel_invoice_date = req.channel_invoice_date?.trim() || null;
+    rec.channel_self_ship = Boolean(req.channel_self_ship);
+    rec.buyer_name = req.customer?.name?.trim() || null;
+    rec.buyer_gstin = req.customer?.gstin?.trim().toUpperCase() || null;
     rec.billing_status = "billing";
     rec.last_payload = structuredClone(req);
     if (!rec.first_attempt_at) rec.first_attempt_at = new Date(nowMs).toISOString();
@@ -705,6 +725,8 @@ export class InvexaBillingService {
       status: "pending",
       credit_note_number: null,
       credit_note_date: null,
+      channel_credit_note_number: req.channel_credit_note_number?.trim() || null,
+      channel_credit_note_date: req.channel_credit_note_date?.trim() || null,
       invoice_number: null,
       external_url: null,
       taxable_paise: 0,
@@ -723,6 +745,9 @@ export class InvexaBillingService {
       last_payload: structuredClone(req),
       updated_at: nowIso,
     };
+    rec.channel_credit_note_number = req.channel_credit_note_number?.trim() || rec.channel_credit_note_number;
+    rec.channel_credit_note_date = req.channel_credit_note_date?.trim() || rec.channel_credit_note_date;
+    rec.last_payload = structuredClone(req);
     this.returnRecords.set(req.return_id, rec);
 
     if (this.legacyWebsiteOrders.has(req.order_id)) {

@@ -209,22 +209,29 @@ export class DffPostgresRepository
   async upsertInvexaParcelBilling(rec: InvexaParcelBillingRecord): Promise<void> {
     await this.db.query(
       `INSERT INTO dff_invexa_parcel_billing
-        (order_id, parcel_id, channel, channel_order_id, issued_by, billing_status, external_number,
+        (order_id, parcel_id, channel, channel_order_id, channel_invoice_number, channel_invoice_date,
+         channel_self_ship, buyer_name, buyer_gstin, issued_by, billing_status, external_number,
          invoice_date, external_url, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise,
          points_used, points_value_paise, to_pay_paise, hold_for, locked_after_billing, delivered,
          undelivered, last_error_code, last_error_message, last_field_errors_json, retry_count,
          next_retry_at, dead_lettered, last_payload_json, bills_json, updated_at)
        VALUES (
-         $1, $2, $3, $4, $5, $6, $7,
-         $8::date, $9, $10, $11, $12, $13, $14,
-         $15, $16, $17, $18, $19, $20,
-         $21, $22, $23, $24::jsonb, $25,
-         $26::timestamptz, $27, $28::jsonb, $29::jsonb, $30::timestamptz
+         $1, $2, $3, $4, $5, $6::date,
+         $7, $8, $9, $10, $11, $12,
+         $13::date, $14, $15, $16, $17, $18, $19,
+         $20, $21, $22, $23, $24, $25,
+         $26, $27, $28, $29::jsonb, $30,
+         $31::timestamptz, $32, $33::jsonb, $34::jsonb, $35::timestamptz
        )
        ON CONFLICT (order_id, parcel_id)
        DO UPDATE SET
          channel = EXCLUDED.channel,
          channel_order_id = EXCLUDED.channel_order_id,
+         channel_invoice_number = EXCLUDED.channel_invoice_number,
+         channel_invoice_date = EXCLUDED.channel_invoice_date,
+         channel_self_ship = EXCLUDED.channel_self_ship,
+         buyer_name = EXCLUDED.buyer_name,
+         buyer_gstin = EXCLUDED.buyer_gstin,
          issued_by = EXCLUDED.issued_by,
          billing_status = EXCLUDED.billing_status,
          external_number = EXCLUDED.external_number,
@@ -256,6 +263,11 @@ export class DffPostgresRepository
         rec.parcel_id,
         rec.channel,
         rec.channel_order_id,
+        rec.channel_invoice_number,
+        rec.channel_invoice_date,
+        rec.channel_self_ship,
+        rec.buyer_name,
+        rec.buyer_gstin,
         rec.issued_by,
         rec.billing_status,
         rec.external_number,
@@ -292,6 +304,11 @@ export class DffPostgresRepository
       parcel_id: string;
       channel: InvexaChannel;
       channel_order_id: string | null;
+      channel_invoice_number: string | null;
+      channel_invoice_date: string | Date | null;
+      channel_self_ship: boolean | null;
+      buyer_name: string | null;
+      buyer_gstin: string | null;
       issued_by: "invexa" | "website";
       billing_status: InvexaParcelBillingRecord["billing_status"];
       external_number: string | null;
@@ -319,7 +336,8 @@ export class DffPostgresRepository
       bills_json: InvexaParcelBillingRecord["bills"] | null;
       updated_at: string | Date;
     }> = await this.db.query(
-      `SELECT order_id, parcel_id, channel, channel_order_id, issued_by, billing_status, external_number,
+      `SELECT order_id, parcel_id, channel, channel_order_id, channel_invoice_number, channel_invoice_date,
+              channel_self_ship, buyer_name, buyer_gstin, issued_by, billing_status, external_number,
               invoice_date, external_url, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise,
               points_used, points_value_paise, to_pay_paise, hold_for, locked_after_billing, delivered,
               undelivered, last_error_code, last_error_message, last_field_errors_json, retry_count,
@@ -337,6 +355,14 @@ export class DffPostgresRepository
         parcel_id: r.parcel_id,
         channel: r.channel,
         channel_order_id: r.channel_order_id,
+        channel_invoice_number: r.channel_invoice_number ?? null,
+        channel_invoice_date:
+          r.channel_invoice_date instanceof Date
+            ? r.channel_invoice_date.toISOString().slice(0, 10)
+            : (r.channel_invoice_date ?? null),
+        channel_self_ship: Boolean(r.channel_self_ship),
+        buyer_name: r.buyer_name ?? null,
+        buyer_gstin: r.buyer_gstin ?? null,
         issued_by: r.issued_by,
         billing_status: r.billing_status,
         external_number: r.external_number,
@@ -376,14 +402,16 @@ export class DffPostgresRepository
     await this.db.query(
       `INSERT INTO dff_invexa_return_billing
         (return_id, order_id, parcel_id, issued_by, status, credit_note_number, credit_note_date,
+         channel_credit_note_number, channel_credit_note_date,
          invoice_number, external_url, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise,
          points_returned, points_taken_back, points_balance, refund_paise, refund_method,
          refund_reference, error_code, error_message, last_payload_json, updated_at)
        VALUES (
          $1, $2, $3, $4, $5, $6, $7::date,
-         $8, $9, $10, $11, $12, $13, $14,
-         $15, $16, $17, $18, $19,
-         $20, $21, $22, $23::jsonb, $24::timestamptz
+         $8, $9::date,
+         $10, $11, $12, $13, $14, $15, $16,
+         $17, $18, $19, $20, $21,
+         $22, $23, $24, $25::jsonb, $26::timestamptz
        )
        ON CONFLICT (return_id)
        DO UPDATE SET
@@ -391,6 +419,8 @@ export class DffPostgresRepository
          status = EXCLUDED.status,
          credit_note_number = EXCLUDED.credit_note_number,
          credit_note_date = EXCLUDED.credit_note_date,
+         channel_credit_note_number = EXCLUDED.channel_credit_note_number,
+         channel_credit_note_date = EXCLUDED.channel_credit_note_date,
          invoice_number = EXCLUDED.invoice_number,
          external_url = EXCLUDED.external_url,
          taxable_paise = EXCLUDED.taxable_paise,
@@ -416,6 +446,8 @@ export class DffPostgresRepository
         rec.status,
         rec.credit_note_number,
         rec.credit_note_date,
+        rec.channel_credit_note_number,
+        rec.channel_credit_note_date,
         rec.invoice_number,
         rec.external_url,
         rec.taxable_paise,
@@ -446,6 +478,8 @@ export class DffPostgresRepository
       status: InvexaReturnBillingRecord["status"];
       credit_note_number: string | null;
       credit_note_date: string | Date | null;
+      channel_credit_note_number: string | null;
+      channel_credit_note_date: string | Date | null;
       invoice_number: string | null;
       external_url: string | null;
       taxable_paise: string | number;
@@ -465,6 +499,7 @@ export class DffPostgresRepository
       updated_at: string | Date;
     }> = await this.db.query(
       `SELECT return_id, order_id, parcel_id, issued_by, status, credit_note_number, credit_note_date,
+              channel_credit_note_number, channel_credit_note_date,
               invoice_number, external_url, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise,
               points_returned, points_taken_back, points_balance, refund_paise, refund_method,
               refund_reference, error_code, error_message, last_payload_json, updated_at
@@ -483,6 +518,11 @@ export class DffPostgresRepository
         r.credit_note_date instanceof Date
           ? r.credit_note_date.toISOString().slice(0, 10)
           : r.credit_note_date,
+      channel_credit_note_number: r.channel_credit_note_number ?? null,
+      channel_credit_note_date:
+        r.channel_credit_note_date instanceof Date
+          ? r.channel_credit_note_date.toISOString().slice(0, 10)
+          : (r.channel_credit_note_date ?? null),
       invoice_number: r.invoice_number,
       external_url: r.external_url,
       taxable_paise: Number(r.taxable_paise),
