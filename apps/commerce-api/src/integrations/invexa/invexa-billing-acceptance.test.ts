@@ -1486,4 +1486,177 @@ describe("Invexa One Billing v3 — Official Signing Vector & All 22 Section 10 
     expect(amzJson.record.external_number).toBe("IN-JAI1-88990");
     expect(mock.getStoredShipment(amzJson.record.order_id, "P1")?.invoiceNumber).toBe("IN-JAI1-88990");
   });
+
+  it("Guide v3 Production Automation: post-billing AWB change does NOT re-bill Invexa, Shiprocket delivered webhook auto-triggers Invexa delivered, and new SKU creation auto-runs Invexa check", async () => {
+    const { svc, mock } = createFixture();
+    const catalogue = new CatalogueService(
+      [{ id: "cat_alm", slug: "almonds", name: "Almonds", parent_id: null, visible: true }],
+      [],
+    );
+    const inventory = new InventoryReservationService();
+    const warehouse = new WarehouseFulfillmentService();
+    const policies = [
+      {
+        provider: "delhivery" as const,
+        provider_service_id: "dlv_direct_surface",
+        service_name: "Delhivery Direct",
+        enabled: true,
+        priority: 1,
+        cod_allowed: true,
+        max_weight_g: 10000,
+        max_freight_paise: 15000,
+        excluded_states: [] as string[],
+        excluded_pins: [] as string[],
+        version: 1,
+      },
+      {
+        provider: "bluedart" as const,
+        provider_service_id: "bd_air_express",
+        service_name: "Blue Dart Air",
+        enabled: true,
+        priority: 2,
+        cod_allowed: true,
+        max_weight_g: 10000,
+        max_freight_paise: 25000,
+        excluded_states: [] as string[],
+        excluded_pins: [] as string[],
+        version: 1,
+      },
+    ];
+
+    const server = createCommerceFacadeServer({
+      catalogue,
+      checkout: new CheckoutPaymentService({
+        pickupPin: "302001",
+        freeShippingThresholdPaise: 149900,
+        flatShippingPaise: 9900,
+        codFeePaise: 4900,
+        quoteTtlMs: 900_000,
+        razorpaySecret: "s",
+        razorpayWebhookSecret: "s",
+        shiprocket: { fetchQuotes: async () => [] },
+        inventory,
+        getLocalCourierPolicies: () => policies,
+      }),
+      tracking: new BrandedTrackingService(),
+      warehouse,
+      inventory,
+      invexaBilling: svc,
+      courierPolicies: policies,
+      shiprocketWebhookToken: "sr-test-hook-token",
+      resolveStaffPrincipal: createStaffPrincipalResolver({ allowSandboxHeaders: true }),
+    });
+    activeServer = server;
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+    const staffHeaders = {
+      "Content-Type": "application/json",
+      "x-dff-staff-role": "owner",
+      "x-dff-staff-mfa": "true",
+    };
+
+    // 1. Page 3: Creating a new SKU via POST /v1/admin/products automatically triggers Invexa `check`!
+    const prodRes = await fetch(`${base}/v1/admin/products`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({
+        slug: "irani-mamra-auto-check",
+        name: "Irani Mamra Auto Check",
+        sku: "DFF-MAMRA-500G",
+        price_paise: 162500,
+      }),
+    });
+    expect(prodRes.status).toBe(201);
+    const prodJson = (await prodRes.json()) as {
+      invexa_sku_check?: { ok: boolean; items: Array<{ sku: string; found: boolean; hsn_code?: string }> };
+    };
+    expect(prodJson.invexa_sku_check?.ok).toBe(true);
+    expect(prodJson.invexa_sku_check?.items[0]?.found).toBe(true);
+    expect(prodJson.invexa_sku_check?.items[0]?.hsn_code).toBe("08021200");
+
+    // 2. Pick -> Pack -> QC -> Assign AWB #1 bills COD parcel in Invexa One
+    const task = warehouse.createTask({
+      order_id: "DFF-2027-AUTO1",
+      location_id: "loc_jaipur_hq",
+      expected_sku: "DFF-MAMRA-500G",
+      expected_qty: 1,
+    });
+    warehouse.scanPick({
+      fulfillment_id: task.fulfillment_id,
+      scanned_sku: "DFF-MAMRA-500G",
+      lot_id: "LOT-AUTO",
+      lot_expiry_iso: "2027-12-31T00:00:00Z",
+    });
+    warehouse.packAndWeigh({
+      fulfillment_id: task.fulfillment_id,
+      scanned_sku: "DFF-MAMRA-500G",
+      gross_weight_g: 560,
+    });
+    warehouse.recordQcPass(task.fulfillment_id);
+
+    const assign1 = await fetch(`${base}/v1/admin/parcels/${task.fulfillment_id}/assign`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({
+        courier_service_id: "dlv_direct_surface",
+        awb_number: "DLVAUTO0001",
+        payment_method: "cod",
+        order_total_paise: 162500,
+      }),
+    });
+    expect(assign1.status).toBe(200);
+    const assign1Json = (await assign1.json()) as {
+      fulfillment: { parcel_id: string; awb_number: string };
+      invexa_billing: { external_number: string };
+      courier_awb_updated_without_rebill: boolean;
+    };
+    const firstParcelId = assign1Json.fulfillment.parcel_id;
+    const firstInvoiceNum = assign1Json.invexa_billing.external_number;
+    expect(firstInvoiceNum).toBe("WEB/2627/000001");
+    expect(assign1Json.courier_awb_updated_without_rebill).toBe(false);
+
+    // 3. Page 8: Change ONLY courier & AWB after billing -> website updates AWB, NO second bill made!
+    const assign2 = await fetch(`${base}/v1/admin/parcels/${task.fulfillment_id}/assign`, {
+      method: "POST",
+      headers: staffHeaders,
+      body: JSON.stringify({
+        courier_service_id: "bd_air_express",
+        awb_number: "BDAIR999002",
+        payment_method: "cod",
+        order_total_paise: 162500,
+      }),
+    });
+    expect(assign2.status).toBe(200);
+    const assign2Json = (await assign2.json()) as {
+      fulfillment: { parcel_id: string; awb_number: string; courier_service_id: string };
+      invexa_billing: { external_number: string };
+      courier_awb_updated_without_rebill: boolean;
+    };
+    expect(assign2Json.fulfillment.parcel_id).toBe(firstParcelId);
+    expect(assign2Json.fulfillment.awb_number).toBe("BDAIR999002");
+    expect(assign2Json.fulfillment.courier_service_id).toBe("bd_air_express");
+    expect(assign2Json.invexa_billing.external_number).toBe(firstInvoiceNum);
+    expect(assign2Json.courier_awb_updated_without_rebill).toBe(true);
+
+    // 4. Page 6 / Test #18: Carrier delivery webhook automatically triggers Invexa `delivered` for COD ledger!
+    expect(mock.courierCodLedger.has(`DFF-2027-AUTO1::${firstParcelId}`)).toBe(false);
+    const hookRes = await fetch(`${base}/v1/webhooks/shiprocket`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": "sr-test-hook-token",
+      },
+      body: JSON.stringify({
+        parcel_id: firstParcelId,
+        provider_event_key: "evt_deliv_auto_1",
+        status: "delivered",
+        description: "Delivered to customer",
+      }),
+    });
+    expect(hookRes.status).toBe(202);
+    const hookJson = (await hookRes.json()) as { invexa_delivered?: { delivered: boolean } };
+    expect(hookJson.invexa_delivered?.delivered).toBe(true);
+    expect(mock.courierCodLedger.has(`DFF-2027-AUTO1::${firstParcelId}`)).toBe(true);
+  });
 });

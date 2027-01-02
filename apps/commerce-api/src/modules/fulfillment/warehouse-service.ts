@@ -110,7 +110,8 @@ export class WarehouseFulfillmentService {
 
   /**
    * Assigns AWB strictly requiring QC pass and an ENABLED courier under DFF policy (T05 & T08).
-   * Never marks fulfillment handed_over or parcel picked_up on AWB creation alone.
+   * Guide v3 Section 8: If courier or AWB changes while parcel is already 'ready' (after billing),
+   * preserve the existing parcel_id so the website updates courier/AWB WITHOUT making a second Invexa bill.
    */
   assignAwb(params: {
     fulfillment_id: string;
@@ -118,11 +119,11 @@ export class WarehouseFulfillmentService {
     awb_number: string;
     policies: ReadonlyArray<CourierPolicyRule>;
   }):
-    | { ok: true; record: FulfillmentOrderRecord }
+    | { ok: true; record: FulfillmentOrderRecord; reassigned: boolean }
     | { ok: false; code: "QC_REQUIRED" | "COURIER_DISABLED_OR_INELIGIBLE" | "NOT_FOUND" } {
     const rec = this.fulfillments.get(params.fulfillment_id);
     if (!rec) return { ok: false, code: "NOT_FOUND" };
-    if (rec.fulfillment_status !== "qc_passed") {
+    if (rec.fulfillment_status !== "qc_passed" && rec.fulfillment_status !== "ready") {
       return { ok: false, code: "QC_REQUIRED" };
     }
 
@@ -133,12 +134,15 @@ export class WarehouseFulfillmentService {
       return { ok: false, code: "COURIER_DISABLED_OR_INELIGIBLE" };
     }
 
-    rec.parcel_id = `PCL-${rec.order_id}-${randomUUID().slice(0, 4).toUpperCase()}`;
+    const reassigned = rec.fulfillment_status === "ready" && Boolean(rec.parcel_id);
+    if (!rec.parcel_id) {
+      rec.parcel_id = `PCL-${rec.order_id}-${randomUUID().slice(0, 4).toUpperCase()}`;
+    }
     rec.courier_service_id = params.courier_service_id;
     rec.awb_number = params.awb_number;
     rec.fulfillment_status = "ready";
     rec.parcel_status = "awb_assigned";
-    return { ok: true, record: { ...rec } };
+    return { ok: true, record: { ...rec }, reassigned };
   }
 
   confirmManifestHandover(fulfillmentId: string): boolean {
@@ -147,6 +151,18 @@ export class WarehouseFulfillmentService {
     rec.fulfillment_status = "handed_over";
     rec.parcel_status = "picked_up";
     return true;
+  }
+
+  /** Finds a warehouse fulfillment record by fulfillment_id, parcel_id, or awb_number. */
+  findFulfillmentByParcelOrAwb(identifier: string): FulfillmentOrderRecord | null {
+    const direct = this.fulfillments.get(identifier);
+    if (direct) return { ...direct };
+    for (const rec of this.fulfillments.values()) {
+      if (rec.parcel_id === identifier || rec.awb_number === identifier) {
+        return { ...rec };
+      }
+    }
+    return null;
   }
 
   /** Syncs live courier parcel status onto the matching warehouse fulfillment record. */

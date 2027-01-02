@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * Invexa One Request Signing & Verification (Developer Guide v2, Section 4)
+ * Invexa One Request Signing & Verification (Developer Guide v3, Section 4)
  * Headers:
  *   content-type: application/json
  *   x-invexa-timestamp: Unix time in seconds, at most 5 minutes old

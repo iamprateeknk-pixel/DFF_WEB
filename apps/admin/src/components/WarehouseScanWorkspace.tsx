@@ -91,6 +91,8 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
   const [grossWeightG, setGrossWeightG] = useState(565);
   const [courierId, setCourierId] = useState("sr_delhivery_surface");
   const [ndrNote, setNdrNote] = useState("NDR customer contacted — reattempt tomorrow 11 AM");
+  const [marketCnNumber, setMarketCnNumber] = useState("");
+  const [marketCnDate, setMarketCnDate] = useState("");
   const [newTaskOrderId, setNewTaskOrderId] = useState("");
   const [newTaskSku, setNewTaskSku] = useState("DFF-MAMRA-500G");
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -136,10 +138,19 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
     action: "ship" | "delivered" | "undelivered" | "bills",
     payload: Record<string, unknown> = {},
   ) => {
+    const mergedPayload = {
+      ...payload,
+      ...(action === "undelivered" && marketCnNumber.trim()
+        ? {
+            channel_credit_note_number: marketCnNumber.trim(),
+            ...(marketCnDate.trim() ? { channel_credit_note_date: marketCnDate.trim() } : {}),
+          }
+        : {}),
+    };
     const res = await adminFetch<Record<string, unknown>>(
       `/v1/admin/invexa/parcels/${encodeURIComponent(activeTask.fulfillment_id)}/${action}`,
       session,
-      { method: "POST", body: JSON.stringify(payload) },
+      { method: "POST", body: JSON.stringify(mergedPayload) },
     );
     if (res.ok) {
       const rec = (res.data.record as InvexaParcelBillingDto | undefined);
@@ -224,10 +235,18 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
             disposition === "qc_approved_restock"
               ? "Outer carton RTO unopened; inner nitrogen seal intact"
               : "Pouch seal compromised; disposed per FSSAI food safety SOP",
+          ...(marketCnNumber.trim()
+            ? {
+                channel_credit_note_number: marketCnNumber.trim(),
+                ...(marketCnDate.trim() ? { channel_credit_note_date: marketCnDate.trim() } : {}),
+              }
+            : {}),
         }),
       },
     );
     if (res.ok) {
+      setMarketCnNumber("");
+      setMarketCnDate("");
       await loadWarehouse();
     } else {
       setMessage({ type: "err", text: res.message });
@@ -575,6 +594,9 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
                 {activeTask.invexa_billing.channel_self_ship && " • Self-Ship FLK"}
                 {activeTask.invexa_billing.channel_invoice_number && " • Market Bill"}
                 {activeTask.invexa_billing.buyer_gstin && ` • GSTIN ${activeTask.invexa_billing.buyer_gstin}`}
+                <span style={{ marginLeft: "6px", color: dffColors.mutedText, fontSize: "0.72rem" }}>
+                  (Items/price/GSTIN locked • Courier/AWB update won&apos;t re-bill)
+                </span>
               </>
             )}
             {(activeTask.invexa_billing?.hold_for?.length ?? 0) > 0 && (
@@ -684,7 +706,7 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
         </div>
       </div>
 
-      {/* Food Return Quarantine & Explicit QC Disposition (V1.3 Sec 10 + Invexa Return Credit Note) */}
+      {/* Food Return Quarantine & Explicit QC Disposition (V1.3 Sec 10 + Invexa v3 Return Credit Note) */}
       <div style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -694,6 +716,25 @@ export function WarehouseScanWorkspace({ session }: { session: AdminStaffSession
           <button type="button" onClick={() => void handleReceiveReturn()} style={{ display: "inline-flex", alignItems: "center", gap: "6px", minHeight: "36px", padding: "0 12px", borderRadius: "6px", border: `1px solid ${dffColors.border}`, backgroundColor: dffColors.ivory, fontWeight: 600, cursor: "pointer" }}>
             <PackageCheck size={14} /> Receive Returned Pack into Quarantine
           </button>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", marginTop: "10px", fontSize: "0.74rem", color: dffColors.mutedText }}>
+          <strong>[Step 2 LATER] Optional Amazon/Flipkart Credit Note:</strong>
+          <input
+            type="text"
+            maxLength={16}
+            value={marketCnNumber}
+            onChange={(e) => setMarketCnNumber(e.target.value)}
+            placeholder="Marketplace CN # (blank → AMZC/FLKC/WEBC)"
+            aria-label="Marketplace Credit Note Number"
+            style={{ width: "260px", minHeight: "30px", padding: "2px 8px", borderRadius: "5px", border: `1px solid ${dffColors.border}`, fontSize: "0.74rem" }}
+          />
+          <input
+            type="date"
+            value={marketCnDate}
+            onChange={(e) => setMarketCnDate(e.target.value)}
+            aria-label="Marketplace Credit Note Date"
+            style={{ minHeight: "30px", padding: "2px 6px", borderRadius: "5px", border: `1px solid ${dffColors.border}`, fontSize: "0.74rem" }}
+          />
         </div>
         {returns.length > 0 && (
           <div style={{ marginTop: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>

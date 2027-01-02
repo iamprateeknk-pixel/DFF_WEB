@@ -148,7 +148,8 @@ describe("Phase 5 Warehouse Fulfillment (T08) & Immutable GST Documents (T13)", 
       ],
     });
 
-    expect(inv.invoice_number).toBe("DFF/FY26-27/INV/00001");
+    expect(inv.invoice_number).toBe("DFF/2627/00001");
+    expect(inv.invoice_number.length).toBeLessThanOrEqual(16);
     expect(Object.isFrozen(inv)).toBe(true);
 
     // Partial refund ₹400 succeeds
@@ -159,6 +160,10 @@ describe("Phase 5 Warehouse Fulfillment (T08) & Immutable GST Documents (T13)", 
       approved_by: "staff_owner_1",
     });
     expect(cn1.ok).toBe(true);
+    if (cn1.ok) {
+      expect(cn1.credit_note.credit_note_number).toBe("DFFC/2627/00001");
+      expect(cn1.credit_note.credit_note_number.length).toBeLessThanOrEqual(16);
+    }
     expect(fin.getNetReceivablePaise(inv.id)).toBe(60000);
 
     // Attempt to refund ₹700 more (> remaining ₹600) blocked

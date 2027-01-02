@@ -1069,7 +1069,7 @@ server.listen(port, "0.0.0.0", () => {
   console.log(`[DFFCommerce API] Listening on http://0.0.0.0:${port}`);
 });
 
-// Guide v2 Section 9: Automatic periodic retry sweep for failed Invexa shipments (10s..30m up to 6h -> DLQ)
+// Guide v3 Section 9: Automatic periodic retry sweep for failed Invexa shipments (10s..30m up to 6h -> DLQ)
 const invexaRetryTimer = setInterval(() => {
   void invexaBilling.processDueRetries(Date.now()).catch(() => undefined);
 }, 15_000);

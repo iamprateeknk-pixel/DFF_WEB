@@ -2131,7 +2131,7 @@ export function MarketplaceHubWorkspace({ session }: { session: AdminStaffSessio
             <div>
               <h3 style={{ margin: 0, fontSize: "1rem" }}>Unified Omnichannel GST Billing Register (B2C + Q-Com B2B)</h3>
               <div style={{ fontSize: "0.75rem", color: dffColors.mutedText }}>
-                All invoices issue from DFFCommerce OS immutable GST sequence (<code>DFF/FY26-27/INV/...</code>) and automatically appear in Payments &amp; Finance.
+                Fallback invoices use CGST Rule 46(b) ≤16-char sequence (<code>DFF/2627/...</code>), or Invexa One series (<code>WEB</code>/<code>BLK</code>/<code>ZEP</code>/<code>FLK</code>) when Invexa billing is active.
               </div>
             </div>
             <div style={{ display: "flex", gap: "8px" }}>

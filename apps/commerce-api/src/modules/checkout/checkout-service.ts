@@ -309,7 +309,7 @@ export class CheckoutPaymentService {
       reservationIds.push(res.reservation.id);
     }
 
-    // Guide v2 Section 7: Reward points are a payment method, NOT a discount.
+    // Guide v3 Section 7: Reward points are a payment method, NOT a discount.
     // invoice_total_paise stays equal to the full GST-inclusive total; customer pays (invoice_total - points_value_paise).
     const invoiceTotalPaise = quote.totals.total_paise;
     const rawPtsValue = Number.isFinite(params.points_value_paise)

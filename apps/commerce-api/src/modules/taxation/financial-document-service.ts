@@ -84,6 +84,15 @@ export interface SettlementRecord {
 
 export type CodLifecycleState = "cod_due" | "cod_collected" | "cod_remitted";
 
+function compactFiscalYear(fy: string): string {
+  // CGST Rule 46(b) strictly caps GST invoice/credit-note numbers at 16 characters (Guide v3 Page 3)
+  const digits = fy.replace(/\D/g, "");
+  if (digits.length === 4) return digits;
+  if (digits.length === 6) return `${digits.slice(2, 4)}${digits.slice(4, 6)}`;
+  if (digits.length === 8) return `${digits.slice(2, 4)}${digits.slice(6, 8)}`;
+  return digits.slice(-4) || "2627";
+}
+
 export class FinancialDocumentService {
   private invoiceSeq = 0;
   private creditNoteSeq = 0;
@@ -109,6 +118,7 @@ export class FinancialDocumentService {
     }
 
     this.invoiceSeq += 1;
+    const fyShort = compactFiscalYear(params.fiscal_year);
     const seqPadded = String(this.invoiceSeq).padStart(5, "0");
     const snapshot = buildGstInvoiceSnapshot(
       params.seller_state_code,
@@ -118,7 +128,7 @@ export class FinancialDocumentService {
 
     const invoice: IssuedInvoice = Object.freeze({
       id: randomUUID(),
-      invoice_number: `DFF/${params.fiscal_year}/INV/${seqPadded}`,
+      invoice_number: `DFF/${fyShort}/${seqPadded}`, // 14 chars <= 16 (CGST Rule 46(b))
       order_id: params.order_id,
       fiscal_year: params.fiscal_year,
       issued_at: new Date().toISOString(),
@@ -157,10 +167,11 @@ export class FinancialDocumentService {
     }
 
     this.creditNoteSeq += 1;
+    const fyShort = compactFiscalYear(invoice.fiscal_year);
     const seqPadded = String(this.creditNoteSeq).padStart(5, "0");
     const cn: IssuedCreditNote = Object.freeze({
       id: randomUUID(),
-      credit_note_number: `DFF/${invoice.fiscal_year}/CN/${seqPadded}`,
+      credit_note_number: `DFFC/${fyShort}/${seqPadded}`, // 15 chars <= 16 (CGST Rule 46(b))
       invoice_id: invoice.id,
       refund_amount_paise: params.refund_amount_paise,
       reason: params.reason,

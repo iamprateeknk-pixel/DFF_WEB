@@ -224,7 +224,8 @@ describe("Omnichannel Marketplaces & Quick-Commerce Hub", () => {
     const invRes = hub.generateGstInvoiceForOrder(poRes.order.id);
     expect(invRes.ok).toBe(true);
     if (!invRes.ok) return;
-    expect(invRes.invoice.invoice_number).toMatch(/^DFF\/FY26-27\/INV\//);
+    expect(invRes.invoice.invoice_number).toMatch(/^DFF\/2627\//);
+    expect(invRes.invoice.invoice_number.length).toBeLessThanOrEqual(16);
     expect(invRes.invoice.snapshot.cgst_total_paise).toBeGreaterThan(0);
     expect(invRes.invoice.snapshot.igst_total_paise).toBe(0);
 
@@ -237,7 +238,8 @@ describe("Omnichannel Marketplaces & Quick-Commerce Hub", () => {
     expect(grn.ok).toBe(true);
     if (!grn.ok) return;
     expect(grn.shortage_qty).toBe(2);
-    expect(grn.credit_note_number).toMatch(/^DFF\/FY26-27\/CN\//);
+    expect(grn.credit_note_number).toMatch(/^DFFC\/2627\//);
+    expect(grn.credit_note_number!.length).toBeLessThanOrEqual(16);
     expect(finance.listCreditNotes().length).toBe(1);
     expect(warehouse.listReturns().length).toBe(1);
     expect(warehouse.listReturns()[0]?.auto_restocked).toBe(false);

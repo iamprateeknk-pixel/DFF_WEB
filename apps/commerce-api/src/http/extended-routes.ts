@@ -707,15 +707,33 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
           deps.inventory.setStock(v.id, "loc_jaipur_hq", initialStock);
         }
       }
+      // Guide v3 Section 4 (Page 3): Run Invexa `check` automatically when a new SKU is added
+      let invexaSkuCheck: unknown = null;
+      if (deps.invexaBilling?.isBillingEnabled()) {
+        const skus = saved.variants.map((v) => v.sku).filter(Boolean);
+        if (skus.length > 0) {
+          const checkRes = await deps.invexaBilling.checkSkus(skus);
+          invexaSkuCheck = checkRes.answer;
+        }
+      }
       deps.audit?.record({
         actor_id: principal.id,
         actor_realm: "staff",
         action: "catalogue.product.upserted",
         resource_type: "product",
         resource_id: saved.id,
-        after: { slug: saved.slug, status: saved.status, variants: saved.variants.map((v) => v.sku) },
+        after: {
+          slug: saved.slug,
+          status: saved.status,
+          variants: saved.variants.map((v) => v.sku),
+          ...(invexaSkuCheck ? { invexa_sku_check: invexaSkuCheck } : {}),
+        },
       });
-      json(201, { product: saved }, "private, no-store");
+      json(
+        201,
+        { product: saved, ...(invexaSkuCheck ? { invexa_sku_check: invexaSkuCheck } : {}) },
+        "private, no-store",
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : "PRODUCT_VALIDATION_ERROR";
       err(422, msg, msg, false);
@@ -1729,6 +1747,24 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         trackingService: deps.tracking,
       });
       deps.warehouse?.syncParcelStatus(parcelOrFulfillmentId, synced.tracking.current_status);
+      // Guide v3 Section 6 (Test #18): Automatically notify Invexa One when parcel reaches delivered
+      let invexaDelivered: unknown = null;
+      if (
+        synced.tracking.current_status === "delivered" &&
+        deps.invexaBilling?.isBillingEnabled()
+      ) {
+        const matchedF = fulfillment ?? deps.warehouse?.findFulfillmentByParcelOrAwb(parcelId);
+        const billedRec =
+          (matchedF?.parcel_id
+            ? deps.invexaBilling.getParcelBilling(matchedF.order_id, matchedF.parcel_id)
+            : null) ??
+          deps.invexaBilling.listAllParcelBillings().find((p) => p.parcel_id === parcelId) ??
+          null;
+        if (billedRec && billedRec.billing_status === "billed" && !billedRec.delivered) {
+          const delRes = await deps.invexaBilling.markDelivered(billedRec.order_id, billedRec.parcel_id);
+          invexaDelivered = delRes.answer;
+        }
+      }
       deps.audit?.record({
         actor_id: principal.id,
         actor_realm: "staff",
@@ -1740,9 +1776,14 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
           awb_number: awb,
           current_status: synced.tracking.current_status,
           ingested_count: synced.ingested_count,
+          ...(invexaDelivered ? { invexa_delivered: invexaDelivered } : {}),
         },
       });
-      json(200, synced, "private, no-store");
+      json(
+        200,
+        { ...synced, ...(invexaDelivered ? { invexa_delivered: invexaDelivered } : {}) },
+        "private, no-store",
+      );
     } catch (e) {
       const msg = e instanceof Error ? e.message : "TRACKING_SYNC_FAILED";
       err(502, msg, `Live tracking sync failed for ${provider}.`, true);
@@ -1778,6 +1819,31 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
       description: `${normalized.checkpoint.raw_message} (${normalized.checkpoint.location})`,
       occurred_at: normalized.checkpoint.occurred_at,
     });
+    deps.warehouse?.syncParcelStatus(parcelId, normalized.checkpoint.status);
+
+    // Guide v3 Section 6 (Test #18): Automatically fire Invexa `delivered` call on courier delivery webhook (mandatory for COD ledger!)
+    let invexaDelivered: unknown = null;
+    if (
+      normalized.checkpoint.status === "delivered" &&
+      deps.invexaBilling?.isBillingEnabled()
+    ) {
+      const matchedF =
+        deps.warehouse?.findFulfillmentByParcelOrAwb(parcelId) ??
+        deps.warehouse?.findFulfillmentByParcelOrAwb(normalized.awb_number);
+      const billedRec =
+        (matchedF?.parcel_id
+          ? deps.invexaBilling.getParcelBilling(matchedF.order_id, matchedF.parcel_id)
+          : null) ??
+        deps.invexaBilling
+          .listAllParcelBillings()
+          .find((p) => p.parcel_id === parcelId || p.last_payload?.awb === normalized.awb_number) ??
+        null;
+      if (billedRec && billedRec.billing_status === "billed" && !billedRec.delivered) {
+        const delRes = await deps.invexaBilling.markDelivered(billedRec.order_id, billedRec.parcel_id);
+        invexaDelivered = delRes.answer;
+      }
+    }
+
     json(
       200,
       {
@@ -1786,6 +1852,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
         parcel_id: parcelId,
         ingested: ingested.ok && !ingested.deduplicated,
         deduplicated: ingested.ok ? ingested.deduplicated : false,
+        ...(invexaDelivered ? { invexa_delivered: invexaDelivered } : {}),
       },
       "private, no-store",
     );
@@ -2481,7 +2548,7 @@ export async function handleExtendedCommerceRoutes(ctx: ExtendedRouteContext): P
   }
 
   // =========================================================================
-  // H. Invexa One Billing & Unified Store+Website Reward Points (Guide v2)
+  // H. Invexa One Billing & Unified Store+Website Reward Points (Guide v3)
   // =========================================================================
 
   // --- Customer Real-Time Unified Reward Points (Requires Verified Mobile OTP!) ---

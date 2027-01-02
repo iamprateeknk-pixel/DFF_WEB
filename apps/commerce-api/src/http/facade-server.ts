@@ -878,7 +878,25 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           err(404, ingestRes.code, "Parcel not found.", false);
           return;
         }
-        json(202, ingestRes, "private, no-store");
+        const parcelId = String(body.parcel_id ?? "");
+        const nextStatus = String(body.status ?? "in_transit") as ParcelStatus;
+        deps.warehouse?.syncParcelStatus(parcelId, nextStatus);
+        // Guide v3 Section 6 (Test #18): Automatically fire Invexa `delivered` call on carrier delivery scan!
+        let invexaDelivered: unknown = null;
+        if (nextStatus === "delivered" && deps.invexaBilling?.isBillingEnabled()) {
+          const matchedFulfillment = deps.warehouse?.findFulfillmentByParcelOrAwb(parcelId);
+          const billedRec =
+            (matchedFulfillment?.parcel_id
+              ? deps.invexaBilling.getParcelBilling(matchedFulfillment.order_id, matchedFulfillment.parcel_id)
+              : null) ??
+            deps.invexaBilling.listAllParcelBillings().find((p) => p.parcel_id === parcelId) ??
+            null;
+          if (billedRec && billedRec.billing_status === "billed" && !billedRec.delivered) {
+            const delRes = await deps.invexaBilling.markDelivered(billedRec.order_id, billedRec.parcel_id);
+            invexaDelivered = delRes.answer;
+          }
+        }
+        json(202, { ...ingestRes, ...(invexaDelivered ? { invexa_delivered: invexaDelivered } : {}) }, "private, no-store");
         return;
       }
 
@@ -1119,73 +1137,86 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
           });
         }
 
-        // Section 5: When INVEXA_BILLING_ENABLED=true, send Ship call after AWB assignment (before /handover)
+        // Section 5 & Section 8: When INVEXA_BILLING_ENABLED=true, send Ship call after AWB assignment
+        // (before /handover). If only the courier or AWB changes AFTER billing, update website only — NEVER make a second bill!
         let invexaBillingResult: unknown = null;
+        let courierAwbChangedAfterBilling = false;
         if (
           deps.invexaBilling?.isBillingEnabled() &&
           !deps.invexaBilling.isLegacyWebsiteOrder(assigned.record.order_id) &&
           assigned.record.parcel_id
         ) {
-          const linkedOrder = orders.get(assigned.record.order_id);
-          const fullInvoiceTotal = Number(
-            body.order_total_paise ??
-              linkedOrder?.invoice_total_paise ??
-              linkedOrder?.amount_paise ??
-              162500,
+          const existingBill = deps.invexaBilling.getParcelBilling(
+            assigned.record.order_id,
+            assigned.record.parcel_id,
           );
-          const qty = Math.max(1, assigned.record.expected_qty);
-          const perPackPrice = Math.round(fullInvoiceTotal / qty);
-          const payMethod =
-            linkedOrder?.payment_method ?? (body.payment_method === "cod" ? "cod" : "prepaid");
-          const shipCall = await deps.invexaBilling.billShipment({
-            order_id: assigned.record.order_id,
-            parcel_id: assigned.record.parcel_id,
-            ordered_at: linkedOrder?.created_at ?? new Date().toISOString(),
-            payment_method: payMethod,
-            ...(payMethod === "prepaid"
-              ? {
-                  payment_id:
-                    linkedOrder?.razorpay_payment_id ||
-                    (typeof body.payment_id === "string" && body.payment_id.startsWith("pay_")
-                      ? body.payment_id
-                      : `pay_DFF${assigned.record.order_id.replace(/[^A-Za-z0-9]/g, "").slice(-10)}`),
-                }
-              : {}),
-            customer: {
-              name: String(body.recipient_name ?? linkedOrder?.customer_name ?? "DFF Customer"),
-              phone: String(body.recipient_phone ?? linkedOrder?.customer_phone ?? "9829012345"),
-              email: linkedOrder?.customer_email ?? null,
-              line1: String(body.address_line1 ?? linkedOrder?.delivery_line1 ?? "MI Road, Jaipur"),
-              line2: "",
-              city: String(body.delivery_city ?? linkedOrder?.delivery_city ?? "Jaipur"),
-              state: String(body.delivery_state ?? linkedOrder?.delivery_state ?? "Rajasthan"),
-              pincode: String(body.delivery_pin ?? linkedOrder?.delivery_pincode ?? "302001"),
-              gstin: linkedOrder?.buyer_gstin ?? (typeof body.buyer_gstin === "string" ? body.buyer_gstin : null),
-            },
-            carrier: matchedPolicy?.service_name ?? serviceId,
-            awb: resolvedAwb,
-            lines: [
-              {
-                line_id: "L1",
-                sku: assigned.record.expected_sku,
-                qty,
-                unit_price_paise: perPackPrice,
-                allocated_discount_paise: 0,
+          if (existingBill && existingBill.billing_status === "billed") {
+            invexaBillingResult = existingBill;
+            courierAwbChangedAfterBilling = true;
+          } else {
+            const linkedOrder = orders.get(assigned.record.order_id);
+            const fullInvoiceTotal = Number(
+              body.order_total_paise ??
+                linkedOrder?.invoice_total_paise ??
+                linkedOrder?.amount_paise ??
+                162500,
+            );
+            const qty = Math.max(1, assigned.record.expected_qty);
+            const perPackPrice = Math.round(fullInvoiceTotal / qty);
+            const payMethod =
+              linkedOrder?.payment_method ?? (body.payment_method === "cod" ? "cod" : "prepaid");
+            const shipCall = await deps.invexaBilling.billShipment({
+              order_id: assigned.record.order_id,
+              parcel_id: assigned.record.parcel_id,
+              ordered_at: linkedOrder?.created_at ?? new Date().toISOString(),
+              payment_method: payMethod,
+              ...(payMethod === "prepaid"
+                ? {
+                    payment_id:
+                      linkedOrder?.razorpay_payment_id ||
+                      (typeof body.payment_id === "string" && body.payment_id.startsWith("pay_")
+                        ? body.payment_id
+                        : `pay_DFF${assigned.record.order_id.replace(/[^A-Za-z0-9]/g, "").slice(-10)}`),
+                  }
+                : {}),
+              customer: {
+                name: String(body.recipient_name ?? linkedOrder?.customer_name ?? "DFF Customer"),
+                phone: String(body.recipient_phone ?? linkedOrder?.customer_phone ?? "9829012345"),
+                email: linkedOrder?.customer_email ?? null,
+                line1: String(body.address_line1 ?? linkedOrder?.delivery_line1 ?? "MI Road, Jaipur"),
+                line2: "",
+                city: String(body.delivery_city ?? linkedOrder?.delivery_city ?? "Jaipur"),
+                state: String(body.delivery_state ?? linkedOrder?.delivery_state ?? "Rajasthan"),
+                pincode: String(body.delivery_pin ?? linkedOrder?.delivery_pincode ?? "302001"),
+                gstin: linkedOrder?.buyer_gstin ?? (typeof body.buyer_gstin === "string" ? body.buyer_gstin : null),
               },
-            ],
-            ...(linkedOrder?.member_phone ? { member_phone: linkedOrder.member_phone } : {}),
-            ...(linkedOrder?.points_used ? { points_used: linkedOrder.points_used } : {}),
-            shipping_paise: 0,
-            cod_fee_paise: 0,
-            grand_total_paise: perPackPrice * qty,
-          });
-          invexaBillingResult = shipCall.record;
+              carrier: matchedPolicy?.service_name ?? serviceId,
+              awb: resolvedAwb,
+              lines: [
+                {
+                  line_id: "L1",
+                  sku: assigned.record.expected_sku,
+                  qty,
+                  unit_price_paise: perPackPrice,
+                  allocated_discount_paise: 0,
+                },
+              ],
+              ...(linkedOrder?.member_phone ? { member_phone: linkedOrder.member_phone } : {}),
+              ...(linkedOrder?.points_used ? { points_used: linkedOrder.points_used } : {}),
+              shipping_paise: 0,
+              cod_fee_paise: 0,
+              grand_total_paise: perPackPrice * qty,
+            });
+            invexaBillingResult = shipCall.record;
+          }
         }
 
         deps.audit?.record({
           actor_id: principal.id,
           actor_realm: "staff",
-          action: "shipping.awb.assigned",
+          action: courierAwbChangedAfterBilling
+            ? "shipping.awb.updated_without_rebill"
+            : "shipping.awb.assigned",
           resource_type: "fulfillment",
           resource_id: fulfillmentId,
           after: {
@@ -1193,6 +1224,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             shipment: shipmentInfo,
             pickup: pickupInfo,
             invexa_billing: invexaBillingResult,
+            courier_awb_updated_without_rebill: courierAwbChangedAfterBilling,
           },
         });
         json(
@@ -1202,6 +1234,7 @@ export function createCommerceFacadeServer(deps: FacadeDeps): Server {
             shipment: shipmentInfo,
             pickup: pickupInfo,
             invexa_billing: invexaBillingResult,
+            courier_awb_updated_without_rebill: courierAwbChangedAfterBilling,
           },
           "private, no-store",
         );

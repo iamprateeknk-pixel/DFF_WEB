@@ -107,7 +107,14 @@ Once live on `https://api.<your-domain>`:
    INVEXA_KEY=<YOUR_INVEXA_SIGNING_KEY>
    ```
 3. Re-run `./scripts/vps-deploy.sh` (or `./scripts/vps-deploy-host-pg.sh`), open **Admin → Payments & Finance**, click **Run Invexa SKU Check (`check`)** to verify every SKU's HSN & GST rate.
-4. **Guide v3 Two-Step Rollout**:
+4. **Guide v3 Two-Step Rollout & Pre-Launch Test Company Verification**:
+   - **Pre-Launch Test Company Check**: Once Prateek issues the Invexa One **test company ID & key**, run the sequential Guide v3 verifier (strictly one call after another, never in bulk) before switching to the live key:
+     ```bash
+     INVEXA_URL=https://invexaretail.com/v1/channels/hooks/<TEST_COMPANY_ID>/website \
+     INVEXA_KEY=<TEST_COMPANY_KEY> \
+     node apps/commerce-api/dist/scripts/invexa-test-company-verify.js --confirm-test-company
+     ```
+     (Add `--include-later` once Invexa One confirms Step 2 is live to verify Amazon/Flipkart Tests #13, #14, #20, #21.)
    - **Step 1 (Launch Day)**: `website`, `blinkit`, `zepto`, and `meesho` are enabled by default. Blinkit/Zepto B2B POs bill directly to the buyer company name & GSTIN (supports `-1`/`-2` split delivery parts). Reward points start at `0` on go-live day (old website balances are not migrated).
    - **Step 2 (`[LATER]`)**: `amazon` and `flipkart` stay **OFF by default** in **Finance → Invexa Channel Matrix**. Keep them OFF until Invexa One confirms Step 2 is live; then switch them ON and enter marketplace invoice number + date (or tick **We deliver it** for Flipkart self-ship `FLK` series) before clicking **Bill in Invexa One**.
 

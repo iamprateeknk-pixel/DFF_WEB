@@ -25,6 +25,7 @@
     "db:migrate": "tsc -p tsconfig.json && node dist/scripts/migrate.js",
     "db:migrate:down": "tsc -p tsconfig.json && node dist/scripts/migrate.js down",
     "db:migrate:medusa": "medusa db:migrate",
-    "db:seed": "tsc -p tsconfig.json && node dist/scripts/seed.js"
+    "db:seed": "tsc -p tsconfig.json && node dist/scripts/seed.js",
+    "invexa:verify-test-company": "tsc -p tsconfig.json && node dist/scripts/invexa-test-company-verify.js"
   }
 }

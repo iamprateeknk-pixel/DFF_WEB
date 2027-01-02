@@ -613,7 +613,7 @@ export default function AccountPage() {
               )}
             </section>
 
-            {/* 3. Unified Loyalty Points Ledger (Invexa One Store + Website Real-Time Balance — Guide v2 Sec 7) */}
+            {/* 3. Unified Loyalty Points Ledger (Invexa One Store + Website Real-Time Balance — Guide v3 Sec 7) */}
             <section style={{ backgroundColor: dffColors.white, border: `1px solid ${dffColors.border}`, borderRadius: "8px", padding: "20px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, marginBottom: "8px", flexWrap: "wrap" }}>
                 <Award size={18} color={dffColors.brandGold} /> Reward Points Balance:{" "}

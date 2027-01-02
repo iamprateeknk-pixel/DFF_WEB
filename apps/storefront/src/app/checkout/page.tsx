@@ -223,7 +223,7 @@ export default function CheckoutPage() {
   const [copiedOrderId, setCopiedOrderId] = useState(false);
   const [codPriorityConfirmed, setCodPriorityConfirmed] = useState(false);
 
-  // Unified Store + Website Reward Points via Invexa One (Guide v2 Section 7)
+  // Unified Store + Website Reward Points via Invexa One (Guide v3 Section 7)
   const [customerSessionToken, setCustomerSessionToken] = useState<string | null>(null);
   const [invexaPoints, setInvexaPoints] = useState<{
     points_on: boolean;
@@ -1669,7 +1669,7 @@ export default function CheckoutPage() {
                     <ShieldCheck size={14} /> Powered by Razorpay (256-bit PCI-DSS)
                   </span>
                 </div>
-                {/* Unified Store + Website Reward Points (Invexa One — Guide v2 Section 7) */}
+                {/* Unified Store + Website Reward Points (Invexa One — Guide v3 Section 7) */}
                 {invexaPoints && invexaPoints.points_on && (
                   <div
                     style={{
